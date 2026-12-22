@@ -103,3 +103,20 @@ Do not leave a tag on a pointer line.
 `{doc}`evidence/01-hardware`` resolves to `evidence/evidence/01-hardware` and fails the build with
 `unknown document`. Use a **root-relative** target: `{doc}`/evidence/01-hardware``. (A `{numref}`
 to a label has no such problem — labels are global.)
+
+## Registers keep their `sec-` label in the evidence file
+
+The UNKNOWN / dead-end registers are `##` sections that moved to the evidence file
+wholesale, and they keep their `sec-` label there (labels are global, so the
+references from other chapters and the TLDR still resolve). This is the one case
+where a `sec-` label lives in an evidence file; a reviewer should not flag it.
+
+## Review checklist
+
+- `python3 tools/check_split.py` → 4/4 OK
+- `bash tools/build_manual.sh main` → exit 0
+- no duplicate labels anywhere (392 labels, 0 duplicates)
+- every `ev-` label is referenced from a main chapter (0 orphans)
+- the TLDR stays under 10,000 tokens and carries no sourced numbers
+- `python3 tools/report_unpointed.py` → the advisory list of numeric paragraphs
+  in main chapters with no pointer (structural numbers are expected there)
