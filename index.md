@@ -65,15 +65,22 @@ README
 
 notes/aaron-hardware-model
 notes/bridge-and-cache-notes
+notes/fp4-cm-major-route
 notes/gaudi-cookbook
 notes/gaudirun-scout-report
 notes/int64-on-hpu
+notes/intentional-specialization-params
+notes/interval-census
 notes/josephur-softmax-bug
 notes/manual-handoff1
+notes/numeric-acceptance
+notes/picking-hpus
 notes/recipe-launch-notes
 notes/recipe-residency-and-memory-budget
 notes/single-card-strata
+notes/specialization-and-compile
 notes/tier1-verification-2026-11-07
+notes/wall-bound
 ```
 
 ```{toctree}
