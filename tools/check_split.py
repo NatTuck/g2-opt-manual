@@ -75,6 +75,9 @@ def norm(s):
     s = re.sub(r"\{doc\}`[^`]+`", "{REF}", s)
     s = re.sub(r"\{numref\}`[^`]+`", "{REF}", s)
     s = re.sub(r"\{ref\}`[^`]+`", "{REF}", s)
+    # normalise examples/ paths: the directory was renamed by chapter number
+    s = re.sub(r"examples/[0-9]+-[a-z-]+", "examples/DIR", s)
+    s = re.sub(r"\[([^\]]*)\]\(([^)]*)\)", r"[\1](PATH)", s)
     return re.sub(r"\s+", " ", s).strip()
 
 
