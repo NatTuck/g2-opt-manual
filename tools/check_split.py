@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import chapter_map as cm
 
 TAGS = ["MEASURED", "source read", "ASSUMED", "INFERRED", "UNKNOWN"]
-TAG_RE = re.compile(r"\*\*(MEASURED|source read|ASSUMED|INFERRED|UNKNOWN)\*\*")
+TAG_RE = re.compile(r"\*\*(MEASURED|source read|ASSUMED|INFERRED|UNKNOWN)\b")
 
 # The post-reorg commit: the state the split starts from. The claim-lost check
 # compares the current main+evidence against this, so it measures the *split*
@@ -44,11 +44,20 @@ def read(path):
 
 
 def labels_in(text):
-    return set(re.findall(r"^\((sec-[^)]+)\)=$", text, re.M))
+    return set(re.findall(r"^\((sec-[^)]+|ev-[^)]+)\)=$", text, re.M))
 
 
 def numrefs_in(text):
-    return re.findall(r"\{numref\}`([^`]+)`", text)
+    """Return the target labels of every {numref}, stripping any custom text.
+
+    `{numref}`Evidence %s <ev-foo>`` targets `ev-foo`; `{numref}`sec-bar``
+    targets `sec-bar`.
+    """
+    out = []
+    for raw in re.findall(r"\{numref\}`([^`]+)`", text):
+        m = re.search(r"<([^>]+)>\s*$", raw)
+        out.append(m.group(1) if m else raw)
+    return out
 
 
 def paragraphs(text):
