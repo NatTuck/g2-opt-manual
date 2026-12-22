@@ -1,6 +1,21 @@
 # Hardware
 
-<!-- kind: reference -->
+**Kind: reference.** The hardware model the rest of the manual builds on: what executes your
+code, how many of each thing there is, how fast each can move data, and how to tell what actually
+happened. Nothing here is specific to one model or one container.
+
+**Read the [tag legend](README.md#how-to-read-this-manual) before using any number here.** Every
+non-obvious claim carries **MEASURED / ASSUMED / INFERRED / UNKNOWN**. Where we did not measure
+something, it says **UNKNOWN** and says what would settle it — that is deliberate, and it is the
+most useful property of this document.
+
+This chapter also carries the **on-die SRAM** material: the 48 MiB pool, what decides placement,
+the routes that do not work, how to observe it, what it is worth, and how to brick a card.
+
+**Evidence:** {doc}`evidence/01-hardware` carries the measurements, provenance tables, source
+reads and the UNKNOWN register this chapter cites.
+
+Example code for this chapter lives in [`examples/01-basics/`](examples/01-basics/README.md).
 
 (sec-the-three-engines)=
 ## The three engines
@@ -1275,7 +1290,7 @@ Operational but **required a hard reset** (`hl-smi -r -i <pci-bus-id>`) to clear
    the device address. This exact confusion produced a retracted conclusion — *"SRAM is not
    DMA-addressable"* — in this project's own notes.
 
-> **This is the same error class as chapter 1's "a return code is not a measurement."** Here it costs
+> **This is the same error class as item 8 below, "a return code is not a measurement."** Here it costs
 > a card rather than a number: `synDeviceMalloc` returned success and relocated, `synMemCopyAsync`
 > returned success and faulted, and `synGraphCompile` returned success on a kernel writing to the
 > wrong address. **Every Synapse call in the fatal run returned `synSuccess`.**

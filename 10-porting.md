@@ -1,6 +1,27 @@
 # Porting
 
-<!-- kind: method -->
+**Kind: method.** Porting a large language model to HPU: the porting order, prefill and decode
+binding on different resources, the M = 1 GEMV ceiling, the MoE path, what actually bounds a decode
+step, and the porting checklist.
+
+**What this chapter is.** A porting guide: what to do, in what order, and what will bite you. It is
+written for someone who has a model that runs on another accelerator and wants it to run *fast* on
+Gaudi 2.
+
+**What it is not.** It is **not general Gaudi 2 expertise.** Almost every number below was measured
+on **one workload on one box**: DeepSeek V4 Flash, TP4, a single 4-AIP Gaudi 2 container. Numbers
+that are workload-specific are labelled **[DSv4F]** every time. The *shapes* of the arguments are
+general; the *values* are not.
+
+**The one-line thesis.** **Prefill and decode bind on different resources, and the doctrine inverts
+between them.** A port that is tuned for one will be mistuned for the other. Get the binding
+resource right for each phase before optimising anything inside it.
+
+**Evidence:** {doc}`evidence/10-porting` carries the measurements, provenance tables, source
+reads, the dead-end register, the UNKNOWN register, and what this chapter deliberately does not
+claim.
+
+Example code for this chapter lives in [`examples/03-porting/`](examples/03-porting/README.md).
 
 (sec-the-porting-order)=
 ## The porting order

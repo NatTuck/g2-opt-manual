@@ -1,6 +1,10 @@
 # MME and DMA
 
-<!-- kind: reference -->
+**Kind: reference.** The MME and the DMA subsystem: the eight DMA tids and the five DRAM/SRAM
+lanes, the vendor's queue taxonomy, and the MME's cost model.
+
+**Evidence:** {doc}`evidence/03-mme-dma` carries the measurements and provenance this chapter
+cites.
 
 (sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes)=
 ## The DMA subsystem: eight tids, four cores, five DRAM/SRAM lanes

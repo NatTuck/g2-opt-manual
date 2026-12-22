@@ -1,6 +1,14 @@
 # Quantization
 
-<!-- kind: method -->
+**Kind: method.** Quantization formats and their hazards: what the device's fp8 actually is, the
+conversion and the wrapper, the order-criticality, the e8m0 expert-scale bug, fp4, the materialised
+traffic model, the vendor MXFP4 fused op, and promoting a custom kernel variant.
+
+**This is the section most likely to cost you a week.** Format bugs here are silent, and one class
+is unrecoverable.
+
+**Evidence:** {doc}`evidence/11-quantization` carries the measurements and provenance this chapter
+cites.
 
 (sec-quantization-formats-and-their-hazards)=
 ## Quantization formats and their hazards

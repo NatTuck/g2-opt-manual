@@ -1,6 +1,23 @@
 # Overlap and submission structure
 
-<!-- kind: method -->
+**Kind: method.** Overlap and submission structure: the four-condition overlap law, why "customness"
+is not the discriminator, region strategy, the `MAX` rule, the co-residency effect, the validity
+gate, measurement discipline, and the checklist.
+
+**This chapter assumes {doc}`01-hardware`** — the engines and their tid windows, the DMA queues,
+memory, bandwidth-with-its-size, the cost models and their error signs, markers, and device
+pinning. Where this chapter needs one of those facts it restates only what the argument requires
+and points at {doc}`01-hardware` for the full treatment.
+
+**The short version:** **overlap on Gaudi 2 is not a hardware property you get for free, and it is
+not a property of the *ops*. It is a property of the *submission structure* your compiler
+produced.** Most "it didn't overlap" outcomes are structural and fixable; most "it overlapped"
+claims are measurement artefacts until proven otherwise.
+
+**Evidence:** {doc}`evidence/07-overlap` carries the measurements, provenance tables, source
+reads and the register of what this chapter does not establish.
+
+Example code for this chapter lives in [`examples/02-regions/`](examples/02-regions/README.md).
 
 (sec-the-four-condition-overlap-law)=
 ## The four-condition overlap law
@@ -811,7 +828,7 @@ identifiable only at 0 and 4 TPC ops. The question *"does the rate penalty scale
 > **plateau at 3.86–4.01 for ratio ≳ 3.2**. The two arms that bracket the model's
 > own operating ratio are `rat_t1_n4_m3072` (r 1.51, p 2.28) and `rat_t1_n2_m4096` (r 1.77, p 2.23).
 > **The full curve, and what it is for — the ceiling on `p` for the engine's disputed intersection —
-> are in {numref}`sec-what-this-chapter-does-not-establish` item 5 and in chapter 3 {numref}`sec-what-is-not-established-about-decode`.** *(Source:
+> are in {numref}`sec-what-this-chapter-does-not-establish` item 5 and in {doc}`10-porting` {numref}`sec-what-is-not-established-about-decode`.** *(Source:
 > `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` {numref}`sec-vector-registers-and-dtype-rules`.)*
 
 ### The rule
@@ -1031,7 +1048,6 @@ An arm that allocated ~2.3 GB/step of fresh output buffers was paced by the host
 — device busy **46 %**, queue drained at `H_end`. Fixed by reusing a preallocated output buffer. The
 enqueue cost measured on its own is only ~8.5 µs/op. **MEASURED.** Before concluding "the step is
 host-bound", check that your arm is not simply allocating.
-
 
 ### Rule 8 — A factor that is exactly the step count is a **normalisation**, not a contradiction
 

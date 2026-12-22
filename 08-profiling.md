@@ -1,6 +1,17 @@
 # Profiling
 
-<!-- kind: method -->
+**Kind: method.** Profiling: the identity chain from a trace event to a source line, the identity
+knobs that must be set before the run, the activity mode, the clip, how to collect, the traps that
+cost runs, and the worked example.
+
+**Read this before you take a profile you intend to act on.** A trace that cannot be joined to
+recipes and then to code is a *timing* instrument, not a *diagnostic* one — and the join is decided
+**before the run**, not during analysis.
+
+**Evidence:** {doc}`evidence/08-profiling` carries the measurements, provenance tables, source
+reads and the register of what this chapter does not establish.
+
+Example code for this chapter lives in [`examples/05-profiling/`](examples/05-profiling/README.md).
 
 (sec-markers-and-what-a-duration-actually-means)=
 ## Markers, and what a duration actually means

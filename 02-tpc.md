@@ -1,6 +1,22 @@
 # TPC
 
-<!-- kind: reference -->
+**Kind: reference.** The TPC execution model and the workflow for writing a TPC kernel: the three
+levels of concurrency, the VLIW bundle as the cost currency, vector registers and dtype rules, the
+two artifacts a kernel needs, `tpc-clang`, the host glue and the GUID, `GC_KERNEL_PATH`, exposing
+the kernel to PyTorch, and the bit-exact gate.
+
+**Read {doc}`01-hardware` first** — it assumes the engine vocabulary (engines, recipes, regions,
+the `MAX` rule).
+
+**One naming trap, stated up front.** The word **"bundle"** is overloaded. A **VLIW bundle** (this
+chapter) is one issue group of up to four instructions inside a TPC. A **`bundle_index`** in a
+`DUMP_POST_GRAPHS` dump ({numref}`sec-the-op-engine-map`, {numref}`sec-the-instrument-dumppostgraphs`) is *graph* bundle slicing — a
+grouping of IR nodes, unrelated to issue. Do not carry a fact from one to the other.
+
+**Evidence:** {doc}`evidence/02-tpc` carries the measurements, provenance tables, source
+reads and the UNKNOWN register this chapter cites.
+
+Example code for this chapter lives in [`examples/09-tpc-kernel/`](examples/09-tpc-kernel/README.md).
 
 (sec-three-levels-of-concurrency-each-with-its-own-unit)=
 ## Three levels of concurrency — each with its own unit
@@ -110,7 +126,7 @@ in `Archive/by-date/2026-10-12/arith_review/FINDINGS.md` §3 and restated in `tp
 §5. **`t_mem = 15.334 µs` is the `varc` arm's span at that tile, not a hardware floor** — the
 `5.954 µs` floor is the *copy* arm's, at a different shape, and belongs to `tpc-issue-rate-ceiling/`.
 The `6.436 + 0.8189` coefficients are the `span` re-fit; the archived fit reads `6.471 + 0.8183`.)*
-The 0.81 µs-per-instruction slope is the same family as chapter 3's "~0.81 µs per
+The 0.81 µs-per-instruction slope is the same family as {doc}`11-quantization`'s "~0.81 µs per
 instruction/iteration" — {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`.
 
 **This is a different mechanism from {numref}`sec-intra-instruction-is-a-4-slot-vliw-bundle`'s co-issue, and one experiment separates them.** The
@@ -407,7 +423,7 @@ of it. **Where co-issue *is* worth 2–3.4× is latency-bound serial chains** �
 which ship at 2.4–4.8× their own floor under the default scheduler. **Any kernel with a long serial
 vector chain should be re-scheduled before it is believed to be at a ceiling.** **MEASURED.**
 
-> **Cross-reference.** This is why chapter 3's caveat about the fp4 clamp's marginal cost — "the chain
+> **Cross-reference.** This is why {doc}`11-quantization`'s caveat about the fp4 clamp's marginal cost — "the chain
 > story explains it, but register pressure or a VLIW bundling change would explain it equally"
 > ({numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`) — now has a cheap control: count **bundles** in both builds. If the bundle
 > count moves with the added instructions, the cost is a scheduling effect; if it does not, it is a

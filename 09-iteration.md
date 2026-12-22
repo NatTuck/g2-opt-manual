@@ -1,6 +1,17 @@
 # Iteration
 
-<!-- kind: method -->
+**Kind: method.** The fast iteration workflow: cut at a recipe boundary, get one fully attributed
+profile, pick a span, compute the ceiling, capture the inputs, build the correctness gate, check the
+harness is a proxy, iterate, and confirm in situ.
+
+**The loop this chapter describes is how optimisation actually gets done on this hardware.** A full
+run of a ported model costs minutes to hours; a span harness costs seconds. Everything else here
+follows from that ratio.
+
+**Evidence:** {doc}`evidence/09-iteration` carries the measurements, provenance tables, source
+reads and the register of what this chapter does not establish.
+
+Example code for this chapter lives in [`examples/06-workflow/`](examples/06-workflow/README.md).
 
 (sec-why-cutting-at-a-recipe-boundary-works)=
 ## Why cutting at a recipe boundary works
@@ -42,7 +53,7 @@ Quote it with that. The proportionality is robust; the third digit is not.)*
 (sec-step-1-get-one-high-quality-fully-attributed-profile)=
 ## Step 1 — get one high-quality, fully attributed profile
 
-Everything downstream depends on this, and it is chapter 5's job: `TORCH_TRACE` and
+Everything downstream depends on this, and it is {doc}`08-profiling`'s job: `TORCH_TRACE` and
 `DUMP_POST_GRAPHS` set before the run, a cold recipe cache, CPU+HPU activity, and the profiled window
 in steady state.
 
@@ -248,7 +259,7 @@ block win that does not survive integration gets discovered at the most expensiv
 
 #### Two numbers to compute before you start
 
-Both come free from chapter 5's artifacts plus the step count — no extra run:
+Both come free from {doc}`08-profiling`'s artifacts plus the step count — no extra run:
 
 1. **Share of the step** — `span_union / step_wall`. The share is the ceiling on what any rewrite can
    buy, and a realistic win is a fraction of it. Below a few percent, do not start.
@@ -732,7 +743,7 @@ Compare, against the profile from step 1:
 | **op and launch counts** | the same population; a harness with 29 ops where the span has 155 is a different span |
 | **device union** | within a few percent of the in-situ union for that recipe |
 
-The first three come straight out of chapter 5's artifacts and cost minutes. They are also the ones
+The first three come straight out of {doc}`08-profiling`'s artifacts and cost minutes. They are also the ones
 that catch the real failure: **a harness that quietly computes something slightly different** —
 different shapes, a different fusion, an extra cast — and then gets optimised instead of the span.
 
@@ -788,7 +799,7 @@ known asymmetry: it under-weights device-side wins and over-weights launch-side 
 change wins, ask which of these happened:
 
 - **real device work was removed** → it transfers, and the harness may understate the gain;
-- **the launch count dropped** → it may not transfer at all. That is the trap chapter 0 exists to
+- **the launch count dropped** → it may not transfer at all. That is the trap {doc}`00-tldr` exists to
   kill: on this hardware the wall tracks occupancy, not launches, and a launch-count win in a
   starved harness is exactly what a full run fails to reproduce.
 

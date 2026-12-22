@@ -1,6 +1,8 @@
 # Evidence — Iteration
 
-<!-- kind: evidence -->
+This is the evidence file for {doc}`09-iteration`. It carries the measurements, provenance tables,
+source reads, experiment narratives, and the UNKNOWN / dead-end registers that the main chapter
+cites. Every number in the main chapter has a pointer here.
 
 (sec-what-this-chapter-does-not-establish-3)=
 ## What this chapter does not establish
@@ -19,4 +21,4 @@
 
 **Tagging convention** as throughout: **MEASURED** / **source read** / **ASSUMED** / **INFERRED** / **UNKNOWN** — see
 `README.md`. The load-time figure is from one run on one box; the seriality and wall-fit figures are
-chapter 3's, quoted with their caveats.
+{doc}`10-porting`'s, quoted with their caveats.

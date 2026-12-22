@@ -1,6 +1,11 @@
 # Synapse
 
-<!-- kind: reference -->
+**Kind: reference.** Synapse: what `@torch.compile` actually produces, the AOT-Autograd-plus-
+partitioner backend, what a recipe is and where it lives, what every submission costs, the memory
+budget, the four caches, where each constraint lives, and the objects a region is made of.
+
+**Evidence:** {doc}`evidence/05-synapse` carries the measurements, provenance tables, source
+reads and the UNKNOWN register this chapter cites.
 
 (sec-the-objects-and-the-one-word-that-matters)=
 ## The objects, and the one word that matters

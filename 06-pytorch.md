@@ -1,6 +1,11 @@
 # PyTorch
 
-<!-- kind: reference -->
+**Kind: reference.** PyTorch on HPU: the compilation model (static shapes, specialized integers),
+what `@torch.compile` produces, why a new shape or a new `int` is a new program, and lazy / eager /
+compiled as three different things.
+
+**Evidence:** {doc}`evidence/06-pytorch` carries the measurements and provenance this chapter
+cites.
 
 (sec-the-compilation-model-static-shapes-specialized-integers)=
 ## The compilation model — static shapes, specialized integers

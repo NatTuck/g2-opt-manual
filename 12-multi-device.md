@@ -1,6 +1,11 @@
 # Multi-device
 
-<!-- kind: method -->
+**Kind: method.** Multi-device, pinning, and concurrent processes: the four numberings of one card,
+`HABANA_VISIBLE_DEVICES` inside a container, pinning a process, concurrent processes, and
+worker-process hygiene.
+
+**Evidence:** {doc}`evidence/12-multi-device` carries the measurements and provenance this chapter
+cites.
 
 (sec-multi-device-pinning-and-concurrent-processes)=
 ## Multi-device, pinning, and concurrent processes
