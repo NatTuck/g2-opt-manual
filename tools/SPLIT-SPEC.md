@@ -96,3 +96,10 @@ activity comparison table) move.
 
 A pointer is one line: `**Measurements:** … — {numref}`Evidence %s <ev-...>`.`.
 Do not leave a tag on a pointer line.
+
+## A trap: `{doc}` from inside `evidence/`
+
+`{doc}` targets resolve relative to the current document. From inside `evidence/`, a
+`{doc}`evidence/01-hardware`` resolves to `evidence/evidence/01-hardware` and fails the build with
+`unknown document`. Use a **root-relative** target: `{doc}`/evidence/01-hardware``. (A `{numref}`
+to a label has no such problem — labels are global.)

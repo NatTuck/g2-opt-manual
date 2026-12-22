@@ -120,7 +120,7 @@ driver's queue-selection path).
 **Where the two open questions live.** Both are carried in the hardware chapter's register:
 item 3 (the round-robin queue-selection rule) and item 4 (which queue family tids
 `4073/4082/4083` belong to) — {numref}`sec-what-this-chapter-leaves-unknown` in
-{doc}`evidence/01-hardware`.
+{doc}`/evidence/01-hardware`.
 
 ---
 
