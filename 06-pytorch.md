@@ -31,9 +31,8 @@ cannot pass a dynamic slice bound or a dynamic shape and have one graph serve se
 > is below Synapse. {doc}`06-pytorch` develops this;
 > [the residency note](notes/recipe-residency-and-memory-budget.md) §9 carries the measurements.
 
-**ASSUMED (vendor).** Stated here as the toolchain's behaviour; it is consistent with everything in
-{numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`–{numref}`sec-profiling-setup`, and it is the standard account of this class of accelerator. *(This tag qualifies the
-paragraphs **above**, not the blockquote in between them.)*
+**Basis:** the provenance for this claim, and the measurement below the bridge that limits it —
+{numref}`Evidence %s <ev-specialization-basis>`.
 
 **Read it as a design constraint, not a limitation.** The consequence is that you work with a
 **shape set**: you decide which shapes the program must serve, and you accept that **each new shape
@@ -70,9 +69,8 @@ not produce one graph with a runtime offset. It produces **one graph per layer**
 baked-in offset. The loop is unrolled **into the compilation**, whether or not it was unrolled in
 the Python.
 
-**INFERRED** — this follows directly from the guard-set mechanism above. *(We have not, in this
-chapter's sources, isolated a single integer and counted the graphs it produces; that is recorded
-in {numref}`sec-what-this-chapter-leaves-unknown`.)*
+**Measurements and basis:** the guard-set inference, and the integer probe that quantifies it —
+{numref}`Evidence %s <ev-specialization-basis>` and {numref}`Evidence %s <ev-integer-probe>`.
 
 (sec-the-graph-count-multiplies-layer-constant-shape)=
 ### The graph count multiplies: layer × constant × shape
@@ -100,8 +98,7 @@ asking:
   ({doc}`07-overlap`) — but a coalesced region spanning G layers **still needs G graphs** if it guards on
   each layer's constants. **Check the count; do not assume it fell.**
 
-**INFERRED** from {numref}`sec-there-are-no-dynamic-shapes`–{numref}`sec-integers-are-specialized-exactly-like-shapes`. *(The 43-layer figure is this manual's reference workload, not a
-general law.)*
+**Basis:** the inference from the two rules above — {numref}`Evidence %s <ev-specialization-basis>`.
 
 > **Two different counts — do not conflate them.** {numref}`sec-the-op-engine-map`'s rule (*one recipe per maximal contiguous
 > run of clusterable nodes*) is about **placement**: how many recipes a region splits into. This
@@ -129,8 +126,8 @@ statically-compiled system. The available levers are to **reduce the number of d
 (make a value uniform across layers where you legitimately can) and to **reduce the number of
 distinct shapes** (bucket deliberately) — not to hope the compiler finds the sharing.
 
-**ASSUMED (vendor) / INFERRED.** Stated at the level of *what the compiler does*; deliberately not
-tied to any particular implementation.
+**Basis:** the vendor-level assumption behind this, and the inference drawn from it —
+{numref}`Evidence %s <ev-specialization-basis>`.
 
 > **A caution about measuring it.** Count **distinct compiled graphs actually executed**, and do
 > not identify a graph by a **per-run handle**: handles are per-process and are not stable across
@@ -178,27 +175,17 @@ removing ({doc}`07-overlap` carries the tradeoff, and it is not one-sided).
 ### The worked example — and a warning about its numbers [DSv4F]
 
 **An illustration of the arithmetic above, not a law.** A 43-layer model on our port has been reported
-at **~194 distinct compiled recipes per decode step, of which 160 were used by exactly one layer** —
-i.e. almost all of the specialization is per-layer, and the instance count scales with `n_layers`
-rather than with the number of region kinds.
+at a per-layer specialization count: almost all of the distinct recipes in a decode step were used by
+exactly one layer, so the instance count scales with `n_layers` rather than with the number of region
+kinds.
 
-> **⚠ Those two numbers are NOT current, and a port should not quote them as a measurement.**
->
-> - **Source (so you can check it):** the figure is recorded in the project's
->   `notes/specialization-and-compile.md` §B1, and in its archived twin
->   `Archive/by-date/2026-10-04/old-notes/intentional-specialization-params.md`. **It comes from a
->   single `with_stack=True` trace taken 2026-09-20**, on a code state ~3× slower than the current one.
-> - **The project's own corrections note says so.** `notes/wall-bound.md` §9 lists it explicitly as a
->   stale figure, and gives the current values: **123 distinct recipe handles per 4 steps** for one
->   code family and **70–73** for another; and separately **246 compile ids over 25 regions, with a
->   per-region maximum of 43** — that per-region 43 is the one number here that directly supports the
->   per-layer claim, because 43 *is* `n_layers`.
-> - **A later archived census** (`Archive/by-date/2026-10-11/node_law/out/*.json`) counts **83–130
->   distinct recipes per 4-step trace** across that archive's runs — again well below 194.
-> - **The units are also not the same object.** "Recipe", "compile id" and "recipe handle" are three
->   different things and are counted on different clips (see **{numref}`sec-the-objects-and-the-one-word-that-matters`** for the four nouns,
->   and **{numref}`sec-one-worked-example-and-the-shape-of-the-number`** for how the three counts differ). A count quoted without its unit and
->   its clip is not a count.
+> **⚠ Do not quote a specific number from here.** The figures in circulation are stale, they are
+> counted in three different units — "recipe", "compile id", "recipe handle" — on different clips, and
+> a count quoted without its unit and its clip is not a count ({numref}`sec-the-objects-and-the-one-word-that-matters`,
+> {numref}`sec-one-worked-example-and-the-shape-of-the-number`).
+
+**Measurements and provenance:** the stale figure, its sources, the project's own corrections note and
+a later census — {numref}`Evidence %s <ev-deep-model-counts>`.
 
 **What survives, and what is the point of the example:** the *scaling* — the count is per-layer, and
 most instances serve exactly one layer. That is what a port of a deep model must budget for. **The
@@ -209,11 +196,8 @@ ours.
 ### The practical consequences for a port of a deep model
 
 - **Budget device memory for the compiled programs, not only for weights and KV.** Each compiled
-  program holds its own graph buffers. On our port the retained post-warmup footprint was **~11 GiB**
-  above the post-build figure, with a transient of **~30 GiB** during the first decode's compilation
-  — both **[DSv4F]**. The derived **~55 MB per compiled program** is an **INFERRED hypothesis**, not a
-  measurement: if the footprint does *not* fall when the instance count falls, the memory is
-  somewhere else and the arithmetic is void.
+  program holds its own graph buffers, so the retained footprint after warmup is a real budget line —
+  and the transient during the first decode's compilation is larger still.
 - **Budget warmup time and cache size.** The count is large enough to matter for both, and a cache
   limit that is exceeded causes recompile thrash.
 - **Watch for compilation during steady state.** If the count grows while the workload runs, then some
@@ -227,26 +211,20 @@ ours.
   behaviour at all. If you prototype on a truncated model, you will not see the specialization
   pressure your real port will have.
 
+**Measurements:** the retained and transient footprints, and the derived per-program figure —
+{numref}`Evidence %s <ev-deep-model-counts>`.
+
 ---
 
 (sec-what-torch-compile-actually-produces-frames-graphs-breaks)=
 ## What `@torch.compile` actually produces: frames, graphs, breaks
 
 **A decorated function does not create one graph.** Dynamo traces *frames*, and a graph break splits
-one frame into several graphs. Measured with a cold recipe cache per case, so the `.recipe` count is
-unambiguous (**MEASURED**, [notes §7](notes/recipe-residency-and-memory-budget.md)):
+one frame into several graphs. The recipe count is therefore set by the function's **boundaries**, not
+by its op count.
 
-| case | body | dynamo graphs | breaks | ops | **recipes** |
-|---|---|---|---|---|---|
-| A | `t + 1` | 1 | 0 | 1 | **1** |
-| B | `(t + 1) * 2 - 3` | 1 | 0 | 3 | **1** |
-| C | `y = t+1; s = y.sum().item(); return y + s` | **2** | **1** | 3 | **2** |
-| D | `y = t+1; return y[:t.shape[0]//2] * 2` | 1 | 0 | 3 | **1** |
-
-The `ops` column counts **every** op in the function **across all its graphs** — case C is `add`,
-`sum`, `add`, and the `.item()` that causes the break is a transfer, not an op. That is why B, C and D
-are all three and only C needs two recipes: the column exists to show that op count is not what moves
-the recipe count.
+**Measurements:** the four cases (dynamo graphs, breaks, ops, recipes) and the `ops`-column accounting
+— {numref}`Evidence %s <ev-frames-graphs-breaks>`.
 
 Three readings, each of which changes how you write code:
 
@@ -263,8 +241,10 @@ Three readings, each of which changes how you write code:
    like an environment hash and is a **constant** — `_a16fb581eee_` in every filename this project has
    ever produced — because both of its inputs are dead code ({numref}`sec-the-disk-cache-s-key-cannot-see-your-build`). **Rebuilding a TPC kernel or
    changing a compiler flag does not change the key.** What that costs you, and what to do about it, is
-   {numref}`sec-the-disk-cache-s-key-cannot-see-your-build`; the file's contents are hashed to zero at `cache_version.cpp:107,123,138`. (**MEASURED**,
-   notes §8.1.)
+   {numref}`sec-the-disk-cache-s-key-cannot-see-your-build`; the file's contents are hashed to zero at `cache_version.cpp:107,123,138`.
+
+**Measurements:** the four cases behind the readings above, and the recipe-filename hashing —
+{numref}`Evidence %s <ev-frames-graphs-breaks>`.
 
 **What a graph break costs is not this chapter's subject.** It costs in two currencies — overlap and
 host launch traffic — and {numref}`sec-a-graph-break-costs-in-two-currencies-and-only-one-of-them-i` prices both. Here the point is narrower: the break
@@ -276,7 +256,7 @@ also changes the *unit of compilation*, and everything downstream is counted per
 ## The backend is AOT Autograd with a partitioner
 
 `hpu_backend` is registered as a dynamo backend and is a thin wrapper around `aot_autograd`
-(**source read**, `habana_frameworks/torch/dynamo/compile_backend/backends.py:52-79`):
+(`habana_frameworks/torch/dynamo/compile_backend/backends.py:52-79`):
 
 ```python
 @register_backend
@@ -305,8 +285,7 @@ Two things follow, and they are the reason this chapter exists:
 (sec-the-partitioner-and-what-maximal-contiguous-run-means-mechan)=
 ### The partitioner, and what "maximal contiguous run" means mechanically
 
-`hpu_partition` (**source read**, `partition_fn.py:253-291`) runs joint-graph passes and then the
-default partitioner:
+`hpu_partition` (`partition_fn.py:253-291`) runs joint-graph passes and then the default partitioner:
 
 ```python
 def hpu_partition(joint_module, _joint_inputs, *, num_fwd_outputs, static_lifetime_input_indices=None):  # :253
@@ -318,8 +297,7 @@ def hpu_partition(joint_module, _joint_inputs, *, num_fwd_outputs, static_lifeti
 ```
 
 The *recipe* partitioner — the one that produces clusterable runs — is a capability-based partitioner
-over the forward module, and its capability test is the placement metadata (**source read**,
-`partitioner.py:27-38`):
+over the forward module, and its capability test is the placement metadata (`partitioner.py:27-38`):
 
 ```python
 class HabanaClusterOperatorSupport(OperatorSupport):              # :27
@@ -333,8 +311,8 @@ class HabanaPartitioner(CapabilityBasedPartitioner):              # :32
 
 **A node is clusterable exactly when its `placement` is `hpu_cluster`.** That is the whole rule; what
 sets placement is {numref}`sec-recipe-boundaries-are-placement-not-op-identity`'s subject and the validator's, not this chapter's. The
-placement field itself is written by the bridge's passes (**source read**, `passes.py:1592-1596`), and
-the pass is strict about it:
+placement field itself is written by the bridge's passes (`passes.py:1592-1596`), and the pass is
+strict about it:
 
 ```python
 if "placement" in node.meta:
@@ -351,8 +329,8 @@ still becomes a recipe of its own — which is what makes the recipe count behav
 (sec-from-fused-submodule-to-compiled-recipe)=
 ### From fused submodule to compiled recipe
 
-After partitioning, each fused submodule is replaced by a compiled callable (**source read**,
-`cluster_compiler.py:132-145`):
+After partitioning, each fused submodule is replaced by a compiled callable
+(`cluster_compiler.py:132-145`):
 
 ```python
 syngraph_module = get_callable_recipe(jit_ir, submod, self.ctx.graph_name, ...)   # :132
@@ -361,8 +339,8 @@ self.ctx.graph_module.add_submodule(target, syngraph_module)                    
 self.subgraph_cnt += 1                                                            # :145
 ```
 
-and `get_callable_recipe`'s own docstring states the fallback honestly (**source read**,
-`recipe_compiler.py:361-372`):
+and `get_callable_recipe`'s own docstring states the fallback honestly
+(`recipe_compiler.py:361-372`):
 
 > *Calls backend to create compiled recipe or just returns unchanged module to run it eagerly depending
 > on config.*
@@ -377,8 +355,8 @@ The bridge reports the count it produced — `Number of subgraphs created: %s` (
 (sec-the-four-compiler-phases-in-order)=
 ### The four compiler phases, in order
 
-`hpu_compiler_inner` (**source read**, `compilers.py:132-181`) is the per-graph entry point, and its
-order is the pipeline:
+`hpu_compiler_inner` (`compilers.py:132-181`) is the per-graph entry point, and its order is the
+pipeline:
 
 ```python
 optimize_pre_placement(graph_module, ...)          # :168
@@ -420,28 +398,22 @@ the manual's own summary has been wrong twice.
 (sec-there-is-an-escape-hatch-and-it-is-a-0-d-tensor)=
 ### There *is* an escape hatch, and it is a 0-d tensor
 
-Pass the varying integer as a **0-d tensor** and the value stops being part of the program. Measured —
-one compiled function, `f(t, k) = t + k`, `k` a 0-d `int64` tensor on the device, `n = 1…10`
-(**MEASURED**, the integer probe in {numref}`sec-examples-2`):
+Pass the varying integer as a **0-d tensor** and the value stops being part of the program: the graph
+takes the value as an **operand, not a literal**, so one recipe serves every value.
 
-| arm | dynamo graphs | recipes |
-|---|---|---|
-| `k` a 0-d `int64` tensor, `n = 1…10` | **1** | **1** |
+**Measurements:** the probe's recipe counts and the graph signature —
+{numref}`Evidence %s <ev-integer-probe>`.
 
 The graph signature is `forward(self, L_x_, L_k_: "i64[][]hpu:0")` and the body is `add = l_x_ + l_k_` —
 **the value is an operand, not a literal**. The recipe is written once and never rewritten; the first
 call is 142 ms and every later value costs 0.3–0.5 ms.
 
-**It crosses a process boundary as data.** With `delete_on_init=false` and a warm cache directory
-(**MEASURED**):
+**It crosses a process boundary as data.** With `delete_on_init=false` and a warm cache directory, a
+cold process that meets a value never seen before pays a disk hit, not a compile: nothing is compiled,
+the recipe is deserialised. A Python int at the same point does not behave this way
+({numref}`sec-a-python-int-costs-two-recipes-on-the-default-path-or-one-pe`).
 
-| process | call | recipes after |
-|---|---|---|
-| 1: `n = 1` | 151.3 ms | **1** |
-| 2 (cold process): `n = 42`, a value never seen | **83.7 ms** | **1** — **0 new recipes** |
-
-That 83.7 ms is a real disk hit at an unseen value: nothing was compiled, the recipe was deserialised.
-A Python int at the same point does not behave this way ({numref}`sec-a-python-int-costs-two-recipes-on-the-default-path-or-one-pe`).
+**Measurements:** the two-process table — {numref}`Evidence %s <ev-integer-probe>`.
 
 **What it costs.** The graph takes an `i64` operand and produces an `f32` result, so the recipe carries a
 cast — on the device, not a host sync, and not a second graph. Both `shape ()` and `shape (1,)` are
@@ -450,16 +422,8 @@ accepted; there is no rank-≥1 requirement.
 (sec-a-python-int-costs-two-recipes-on-the-default-path-or-one-pe)=
 ### A Python `int` costs **two** recipes on the default path — or one per value if you force static
 
-This is the part the manual's summary gets wrong twice, so both halves are measured (**MEASURED**,
-the integer probe in {numref}`sec-examples-2`; torch 2.13 / bridge 1.24.2):
-
-| arm | values | recipes |
-|---|---|---|
-| `k` a Python int, default (`dynamic=None`) | 1, 2, 3 | **2** |
-| `k` a Python int, default (`dynamic=None`) | 1…10 | **2** — flat |
-| `k` a Python int, `dynamic=True` | 1, 2, 3 | **2** |
-| `k` a Python int, **`dynamic=False`** | 1, 2, 3 | **3** — one per value |
-| `k` a Python int, `specialize_int=True` | 1, 2, 3 | **3** — one per value |
+**Measurements:** the arm table (default, `dynamic=True`, `dynamic=False`, `specialize_int=True`),
+the graph dumps and the cold-process numbers — {numref}`Evidence %s <ev-integer-probe>`.
 
 **The mechanism, from the graph dump.** The **first** value is baked as a constant —
 `def forward(self, L_x_)` with `add = l_x_ + 1`. The **second** distinct value fails the guard and
@@ -489,19 +453,17 @@ grows the cache without bound. That, and not the in-process count, is the scalin
 ### Structural ints cannot be escaped
 
 Where the integer decides the **shape**, a tensor cannot help — the value *is* the graph. `x[:n] * 2`
-with a Python int (**MEASURED**, the integer probe in {numref}`sec-examples-2`):
+with a Python int:
 
-| values | dynamo graphs | recipes |
-|---|---|---|
-| `n = 1, 2, 3` | 2 | **3** |
-| `n = 1…7` | 2 | **4** |
+**Measurements:** the recipe counts for `x[:n] * 2` at several values —
+{numref}`Evidence %s <ev-integer-probe>`.
 
-Growth with distinct values is real, and it is **not** one-per-value — in this run `n = 4, 5, 6` reused
-`n = 3`'s recipe and only `n = 7` added one. That is shape **bucketing** on the sliced extent, and the
-bucketing rule is **UNKNOWN** (UNKNOWN #9). `x.reshape(n, -1)` behaves the same way. The practical
-reading: for a *data* integer — an offset or a count that changes no shape — a 0-d tensor removes the
-program count entirely; for a *structural* integer it does not, and the only lever left is to make the
-value set small and explicit.
+Growth with distinct values is real, and it is **not** one-per-value — some values reuse an earlier
+recipe. That is shape **bucketing** on the sliced extent, and the rule that decides the buckets is
+**not established**. `x.reshape(n, -1)` behaves the same way. The practical reading: for a *data*
+integer — an offset or a count that changes no shape — a 0-d tensor removes the program count
+entirely; for a *structural* integer it does not, and the only lever left is to make the value set
+small and explicit.
 
 (sec-what-the-counts-cost)=
 ### What the counts cost
@@ -522,39 +484,34 @@ live recipe, nothing per recipe on the device** ({numref}`sec-what-does-grow-mea
 | **lazy mode** | `PT_HPU_LAZY_MODE=1` — ops accumulate into an implicit graph closed at a mark-step | **legacy; not the default; not a viable target** |
 | **eager placement** | a *node* property: the partitioner will not cluster it; it runs outside every recipe | a property of a compiled region, not a mode |
 
-**Why eager is a reference point and not an option:** the project has measured the gap at **81×** — an
-expert kernel at **29 ms eager against 0.356 ms compiled** ({numref}`sec-the-gate-must-run-the-region-the-engine-runs`). An eager
-number is not a lower bound on the compiled number and cannot stand in for it. **And eager is not
-cheaper for anything this chapter measures:** one eager op is one one-node recipe, so N ops is N
-recipes, N submissions and N program downloads ({numref}`sec-what-every-submission-costs`) — the limit case of the residency story, not an
+**Why eager is a reference point and not an option:** an eager number is not a lower bound on the
+compiled number and cannot stand in for it. **And eager is not cheaper for anything this chapter
+measures:** one eager op is one one-node recipe, so N ops is N recipes, N submissions and N program
+downloads ({numref}`sec-what-every-submission-costs`) — the limit case of the residency story, not an
 escape from it. **Dynamo is not involved: in eager mode there is no traced frame to group, so the
-compilation is the bridge's** — `graph::compile()` always calls `synGraphCompile`
-(`backend/synapse_helpers/graph.cpp:646`), and `eager_mode_` only swaps `synGraphCreateEager` for
-`synGraphCreate` (`:140-146`) (**source read**) — and the count bears it out: one eager `y.copy_(x)`
-produced **768** TPC kernel events and zero DMA events (**MEASURED**, {numref}`sec-recipe-boundaries-are-placement-not-op-identity`).
+compilation is the bridge's** — and the event count bears that out.
+
+**Measurements:** the eager/compiled gap, the bridge source that shows eager still compiles, and the
+eager `y.copy_(x)` event count — {numref}`Evidence %s <ev-lazy-eager-compiled>`.
 
 **Why lazy is legacy rather than deprecated:** the evidence proves **not the default**, not a vendor
-deprecation. `PT_HPU_LAZY_MODE` is declared `default: 0` (**source read**,
-`scripts/env_flags.yaml:125-127`), and the shipped autoload reads `os.getenv("PT_HPU_LAZY_MODE", "0")`
-(**source read**, `python_packages/habana_frameworks/autoload/__init__.py:30`). Modern vLLM Gaudi is
-`torch.compile`-only, so lazy is not a viable target — but do not call it deprecated without a vendor
-statement saying so. Meanwhile the comment in
-`python_packages/habana_frameworks/torch/internal/bridge_config.py:529` still claims "the default mode
-is lazy" (**source read**). That comment is a **stale claim**, and it is worth keeping as a specimen
-because it is the same failure mode {doc}`00-tldr` already documents: a vendor comment that was
-true two releases ago, read as documentation today.
+deprecation. `PT_HPU_LAZY_MODE` defaults to `0` in the shipped env-flag table, and the shipped autoload
+reads it the same way. Modern vLLM Gaudi is `torch.compile`-only, so lazy is not a viable target —
+but do not call it deprecated without a vendor statement saying so. Meanwhile a comment in the bridge
+config still claims "the default mode is lazy". That comment is a **stale claim**, and it is worth
+keeping as a specimen because it is the same failure mode {doc}`00-tldr` already documents: a vendor
+comment that was true two releases ago, read as documentation today.
+
+**Source reads and measurements:** the env-flag declaration, the autoload line and the stale comment —
+{numref}`Evidence %s <ev-lazy-eager-compiled>`.
 
 **The fourth row is the one that trips people.** *Eager placement* and *eager mode* are unrelated: the
 first is a node that splits a recipe inside a compiled region; the second is an execution model.
 {numref}`sec-recipe-boundaries-are-placement-not-op-identity` measures the first; this section separates it from the second.
 
 **One trap worth naming here, because it lives in the same files.** A patched working tree in this
-workspace — the 1.16 base plus **80 modified files (+4211/−863) and 17 untracked**, a heavily patched
-research tree — carried a `synNativeComputeGraph*` "research API" whose comment claims it "skips recipe
-preparation, address patching, PDMA download and per-recipe synLaunch", plus a `NativeRecipeMemory`
-device-resident-program path. Count it by `grep -rho 'synNative[A-Za-z0-9_]*' synapse/include
-synapse/src`: **210 occurrences in 14 files, 29 distinct identifiers** (21 `synNativeComputeGraph*`
-entry points and types, 8 `synNativeGraph*` state enums). **None of it exists in vendor Synapse**: zero
-occurrences in a clean `6de1f66` extraction, and zero `nativeCompute`/`NativeRecipeMemory` symbols in
-the installed 1.24.2 `libSynapse.so` (**MEASURED**, notes *Provenance*, trap 1). Two residency models
-live in this workspace; do not mix them, and do not cite the patched tree.
+workspace carried a `synNativeComputeGraph*` "research API" plus a `NativeRecipeMemory`
+device-resident-program path. **None of it exists in vendor Synapse.** Two residency models live in
+this workspace; do not mix them, and do not cite the patched tree.
+
+**Measurements:** the counts that establish it — {numref}`Evidence %s <ev-lazy-eager-compiled>`.
