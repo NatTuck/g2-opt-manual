@@ -20,16 +20,16 @@ This is not a heuristic. It follows from three things this manual has already me
 
 1. **Device work across recipes is serial.** *"cross-recipe overlap is exactly zero"* ({numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`). The
    scheduler co-schedules independent nodes **inside** one submission and does nothing across
-   submissions ({numref}`sec-the-objects-and-the-one-word-that-matters`). **The evidence is an identity, not a correlation**: the 110 per-recipe busy
-   sets **partition `merged`** — 66.135 ms of per-recipe unions against `merged` = 66.1399, a 0.007 %
-   difference ({numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`, {numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 1). That identity is why a span's union can be *added* to the other
+   submissions ({numref}`sec-the-objects-and-the-one-word-that-matters`). **The evidence is an identity, not a correlation**: the per-recipe busy
+   sets **partition `merged`** — {numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 1. That identity is why a span's union can be *added* to the other
    recipes' unions to predict the step, even though summing **event** durations is illegal.
 2. **At a recipe boundary, a recipe's leave-one-out equals its union.** The manual's warning that
-   "the union overstates what a removal buys, by 1.5–4.3×" is about cuts **inside** a recipe, where
-   the rest of the recipe still occupies the time. Across a whole recipe there is nothing left to
-   occupy it.
-3. **The wall tracks the union of device occupancy**, `wall = 21.724 + 0.996812 · merged`
-   (R² 0.999931, {numref}`sec-the-two-term-relation`).
+   the union overstates what a removal buys is about cuts **inside** a recipe, where the rest of the
+   recipe still occupies the time. Across a whole recipe there is nothing left to occupy it.
+3. **The wall tracks the union of device occupancy** ({numref}`sec-the-two-term-relation`).
+
+**Measurements:** the partition identity, the wall fit, and the over-prediction range for a cut
+inside a recipe — {numref}`Evidence %s <ev-boundary-arithmetic>`.
 
 Chain them and you get the licence for the whole workflow:
 
@@ -39,14 +39,15 @@ Chain them and you get the licence for the whole workflow:
 
 **It fails in exactly two places, and both are worth naming up front:**
 
-- **A cut inside a recipe.** The removal frees its leave-one-out, which is 23–66 % of the union on the
-  rows {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f` measures. You will over-predict by up to 4×.
+- **A cut inside a recipe.** The removal frees its leave-one-out, which is a fraction of the union,
+  not the whole of it — {numref}`Evidence %s <ev-boundary-arithmetic>`.
 - **A change that alters the host cost per submission.** The `a = 21.7 ms` term is *outside* the span;
   a change that adds a submission, or a sync, can win on device and lose on the wall. This is the one
   thing the harness cannot see, and it is what step 6 is for.
 
-*(The slope `0.996812` is not validated out-of-sample and rests on one pair of runs — {numref}`sec-the-caveats-and-they-are-the-point-of-this-section` caveat 1.
-Quote it with that. The proportionality is robust; the third digit is not.)*
+*(The wall fit's slope is not validated out-of-sample and rests on one pair of runs —
+{numref}`sec-the-caveats-and-they-are-the-point-of-this-section` caveat 1. Quote it with that. The
+proportionality is robust; the third digit is not.)*
 
 ---
 
@@ -73,16 +74,11 @@ and the recipe set changes with it.
 (sec-the-worked-example-s-first-span)=
 ### The worked example's first span
 
-From the run behind {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed` (`Qwen3.6-35B-A3B-FP8`, one card, decode):
+From the run behind {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed` (`Qwen3.6-35B-A3B-FP8`, one card, decode): the fused
+MoE is the first span by inspection — largest single contributor, its inputs are the routed-expert
+tensors, and at TP=1 it contains no collectives.
 
-| source line | engine union |
-|---|---|
-| `hpu_fused_moe.py:756:…patched_fused_moe_forward…` | **TPC 27.7 ms, MME 21.2 ms** |
-| `qwen3_next.py:549:forward` (decoder layer) | TPC 13.3 ms, DMA 8.3 ms |
-| `hpu_gdn_pytorch.py:841:hpu_chunk_gated_delta_rule` | MME 4.5 ms |
-
-The fused MoE is the first span by inspection: largest single contributor, its inputs are the
-routed-expert tensors, and at TP=1 it contains no collectives.
+**Measurements:** the ranked table and the floor arithmetic — {numref}`Evidence %s <ev-first-span-dsv4f>`.
 
 (sec-that-span-s-floor-declared-before-any-rewrite)=
 ### That span's floor, declared before any rewrite
@@ -90,46 +86,28 @@ routed-expert tensors, and at TP=1 it contains no collectives.
 This is the {numref}`sec-the-conceptual-task-an-optimal-rewrite-against-a-ceiling` exercise done once, on real numbers, so the shape of it is concrete.
 
 **The computation.** Per token, per layer: 8 of 256 routed experts, each 3 matrices of
-`[hidden 2048, moe_intermediate 512]`, plus one shared expert of the same shape; 40 layers.
+`[hidden 2048, moe_intermediate 512]`, plus one shared expert of the same shape; 40 layers. The
+bytes and FLOPs follow from that arithmetic, and the floor is bytes ÷ the measured envelope for
+whichever engine carries them.
 
-| quantity | value |
-|---|---|
-| routed-expert parameters per token | 8 × 3 × 2048 × 512 × 40 = **1.007 G** |
-| shared-expert parameters per token | 3 × 2048 × 512 × 40 = **0.126 G** |
-| **bytes per token at fp8** | **1.132 GB** |
-| FLOPs per token | 2.27 GFLOP |
-| arithmetic intensity | **2.0 FLOP/byte** — against a ridge of ~200, so **bandwidth-bound by ~100×** |
+**The floor** is declared from the two envelopes this manual has measured, at the span's own size
+({numref}`sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h`,
+{numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`). Anything slower than that is not
+paying for arithmetic and not paying for the bytes it must move.
 
-**The floor.** At the two envelopes this manual has measured:
+**The measured value** comes from the decode recipe's own union divided by the steps in the
+window — and the gap to the floor is the headroom.
 
-| carrier | rate | floor |
-|---|---|---|
-| DMA engine, 16–64 MB band ({numref}`sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h`) | 1,776 GB/s | **0.638 ms/token** |
-| TPC stream envelope ({numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`) | 2,147 GB/s | **0.527 ms/token** |
+**Measurements:** the byte and FLOP arithmetic, both floors, the measured value, the ratio, and the
+recipe-attribution warning — {numref}`Evidence %s <ev-first-span-dsv4f>`.
 
-So the declared floor is **~0.53–0.64 ms per token**, and the compute term (0.005 ms) is irrelevant.
-Anything slower than that is not paying for arithmetic and not paying for the bytes it must move.
-
-**The measured value.** The decode recipe for this span executes once per layer per step; in the
-profiled window it runs 21 steps:
-
-| | |
-|---|---|
-| merged union, decode recipe | **34.1 ms** |
-| steps in the window | **21** |
-| **measured** | **1.62 ms/step** |
-| **ratio to floor** | **2.5×** |
-
-*(The span's other recipe — 30.0 ms — is the prefill path, 80 execution clusters against the decode
-recipe's 643. Attributing it as decode would have inflated the figure to 3.05 ms/step. Check which
-recipe is which before dividing.)*
-
-**So there is ~1.0 ms/step of headroom in this span, and the floor says where to look: bytes.** The
-plausible explanations are the ones this manual has already named — a static expert count read where
-fewer are routed ({numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`'s over-read), bandwidth not reached at these tile sizes ({numref}`sec-the-measured-curve-and-the-cliff`'s cliff), or
-scaffolding around the GEMMs (the prefill recipe of the same span carries 1,024 `MoeMultiplexer`
-nodes, 514 `ExpandDims` and 258 `Reshape`). **Which one it is has not been established** — that is the
-rewrite's job, and {numref}`sec-look-for-removable-work-at-the-boundary-it-is-what-makes-a-s` says to look for exactly that scaffolding while choosing the span.
+**The headroom is in bytes**, so the plausible explanations are the ones this manual has already
+named — a static expert count read where fewer are routed
+({numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`'s over-read), bandwidth not reached at
+these tile sizes ({numref}`sec-the-measured-curve-and-the-cliff`'s cliff), or scaffolding around the
+GEMMs. **Which one it is has not been established** — that is the rewrite's job, and
+{numref}`sec-look-for-removable-work-at-the-boundary-it-is-what-makes-a-s` says to look for exactly
+that scaffolding while choosing the span.
 
 **What this example does not yet have:** the rewrite. The floor is declared, the measured value is
 attributed, and the gap is quantified — but no rewrite has been attempted and no harness exists for
@@ -218,13 +196,13 @@ The most common bad choice is a span of a few recipes totalling **tens of micros
 every validity test — clean inputs, clean outputs, trivially timable — and it is worthless, twice
 over:
 
-- **It is smaller than one synchronisation.** A host sync on this stack is on the order of **20 µs**
-  ({numref}`sec-the-two-term-relation`'s ~21.7 ms host constant spread over the ~1,048 syncs per step of {numref}`sec-the-porting-checklist` item 9 — an order
-  of magnitude, not a measurement of one sync). A harness that syncs per iteration therefore spends
-  more time syncing than computing.
-- **Even a large win in it moves nothing.** On the Qwen decode step the device union is **5.80
-  ms/step** (121.7 ms over 21 steps). A 15 µs span is **0.26 %** of the step; a 3× win in it buys
-  **0.17 %** — far below any full run's noise.
+- **It is smaller than one synchronisation.** A host sync on this stack is on the order of tens of
+  microseconds ({numref}`sec-the-two-term-relation`'s host constant spread over the syncs per step of
+  {numref}`sec-the-porting-checklist` item 9 — an order of magnitude, not a measurement of one
+  sync). A harness that syncs per iteration therefore spends more time syncing than computing.
+- **Even a large win in it moves nothing.** A span of tens of microseconds is a fraction of a
+  percent of the Qwen decode step's device union, so even a 3× win in it buys less than a full run's
+  noise. **Measurements:** {numref}`Evidence %s <ev-span-size-numbers>`.
 
 **The tell is how you found it.** A tiny span is usually chosen because it was *easy to isolate*, and
 that convenience is exactly what makes it worthless. If it took five minutes to pick and it is 15 µs,
@@ -233,9 +211,9 @@ the selection process was optimised, not the model.
 #### The large end: a whole decode step is valid and fast — the objection is complexity
 
 **A whole 1-token decode step is a valid span**, and a harness for it is *not* slow: after a one-time
-model load it runs in **~5.8 ms per iteration**, which is the step's own device union. Nobody should
-be told that a step-level harness is too expensive; that is false by three orders of magnitude
-compared with a full run's load and compile.
+model load it runs in a few milliseconds per iteration, which is the step's own device union. Nobody
+should be told that a step-level harness is too expensive; that is false by orders of magnitude
+compared with a full run's load and compile. **Measurements:** {numref}`Evidence %s <ev-span-size-numbers>`.
 
 It is usually the wrong choice for *exploration* for four reasons that have nothing to do with speed:
 
@@ -250,12 +228,15 @@ It is usually the wrong choice for *exploration* for four reasons that have noth
 
 | rung | harness cost | the question it alone can answer |
 |---|---|---|
-| **block harness** — a repeated block across layers (the MoE is **28 %** of a Qwen step) | ~0.1 s/iter | *"can this computation be made faster?"* — **exploration** |
-| **step harness** — one whole 1-token decode | ~5.8 ms/iter after a load | *"does the change survive integration?"* — cross-recipe effects, compiler-chosen staging, host cost per submission |
+| **block harness** — a repeated block across layers | seconds per iteration | *"can this computation be made faster?"* — **exploration** |
+| **step harness** — one whole 1-token decode | milliseconds per iteration after a load | *"does the change survive integration?"* — cross-recipe effects, compiler-chosen staging, host cost per submission |
 | **full run** | minutes | *"does it still work, and is the wall down?"* — **confirmation** |
 
 **Start at the block, integrate at the step, confirm on the run.** Skipping the middle rung is how a
 block win that does not survive integration gets discovered at the most expensive rung.
+
+**Measurements:** the per-rung costs, the MoE block's share of the step, and the worked table of
+granularities — {numref}`Evidence %s <ev-span-size-numbers>`.
 
 #### Two numbers to compute before you start
 
@@ -263,23 +244,15 @@ Both come free from {doc}`08-profiling`'s artifacts plus the step count — no e
 
 1. **Share of the step** — `span_union / step_wall`. The share is the ceiling on what any rewrite can
    buy, and a realistic win is a fraction of it. Below a few percent, do not start.
-2. **Above the harness floor** — the span's own time against one synchronise (~20 µs), and ideally
-   ≫1 ms.
+2. **Above the harness floor** — the span's own time against one synchronise, and ideally well above
+   it.
 
-**And prefer a block that recurs.** The MoE span runs **840 times** in the profiled window — once per
-layer per step. A repeated block is a larger share *and* a more stable measurement than one instance
-of something, because per-iteration noise averages out over the repetitions.
+**And prefer a block that recurs.** A repeated block is a larger share *and* a more stable
+measurement than one instance of something, because per-iteration noise averages out over the
+repetitions.
 
-#### Worked numbers, on the Qwen run
-
-| granularity | share of the 5.80 ms step | harness | verdict |
-|---|---|---|---|
-| full run | — | minutes | confirmation only |
-| whole decode step | 100 % | ~5.8 ms/iter | valid; **integration**, not exploration |
-| MoE block, all 40 layers | **28 %** (1.62 ms) | ~0.1 s/iter | **the sweet spot** |
-| one layer | ~2.5 % (0.15 ms) | ms | good when the block is too big to reason about |
-| one recipe | 0.1–28 %, varies wildly | µs–ms | good *when it is a big recipe* |
-| two small recipes, 15 µs | 0.26 % | below the harness floor | **a waste of a day** |
+**Measurements:** the sync cost, the MoE block's share, its repetition count, and the worked table
+of granularities — {numref}`Evidence %s <ev-span-size-numbers>`. |
 
 ---
 
@@ -290,13 +263,9 @@ of something, because per-iteration noise averages out over the repetitions.
 
 A decoder that has a fast **single-request** path and a separate **multi-request** path will, over
 time, accumulate specialisations on the single-request side that the batch side never receives. Ours
-had three, and **all three were `== 1` tests on a performance path**:
+had three, and **all three were `== 1` tests on a performance path**.
 
-| gate | consequence |
-|---|---|
-| `tokens == 1` → a 6-row expert kernel instead of the width-generic one | **+70 launches, ~909 µs** |
-| `value.shape[0] == 1` → one packed MLA op instead of three | **~1.07 ms** |
-| a per-selection layout cache that only the single-row path effectively shared | **3.8–4.2 ms of span** |
+**Measurements:** the three gates and what each cost — {numref}`Evidence %s <ev-batch-gates>`.
 
 **The tell is that the gate sits on a *compute* path and its justification is a *shape*, not a
 capability.** `shape[0] == 1` on a kernel whose only real difference is scalar → vector scale, where a
@@ -318,7 +287,7 @@ then rank by cost. **In our case three of the four largest levers were instances
    **silent correctness bug**.
 2. **Reconcile attribution across instruments before editing.** Ours had the recipe's own node names
    naming one kernel and the torch trace naming another for the **same call** — and that
-   **disagreement was the finding**, not a nuisance to resolve.
+   **disagreement was the finding**, not a nuisance to resolve ({numref}`Evidence %s <ev-batch-gates>`).
 
 **⇒ It is also the systematic form of the right question for a batch path.** Not *"what is slow
 here"*, but **"what does the single-request path not pay for, and why does the batch path still pay
@@ -372,10 +341,10 @@ that is T ms, provided …*.
 
 The provisions are load-bearing:
 
-- **which engine carries the bytes** — the TPC stream envelope (2,147 GB/s) is not the DMA engine's
-  (~1,776 GB/s in the 16–64 MB band, {numref}`sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h`), and the two differ by ~17 %;
-- **which dtype** — the byte count is `elements × bytes_per_element`, and fp8/fp4 change it by 2–4×;
-- **which tile size** — below ~16 MB the GEMV cliff means you are paying launch, not bandwidth
+- **which engine carries the bytes** — the TPC stream envelope is not the DMA engine's
+  ({numref}`sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h`), and the two differ;
+- **which dtype** — the byte count is `elements × bytes_per_element`, and fp8/fp4 change it several-fold;
+- **which tile size** — below the GEMV cliff you are paying launch, not bandwidth
   ({numref}`sec-the-measured-curve-and-the-cliff`), and the floor is not the binding term at all;
 - **whether the bytes are actually read once** — a materialisation reads and writes the same payload
   twice, so the *avoidable* byte count is larger than the necessary one ({numref}`sec-look-for-removable-work-at-the-boundary-it-is-what-makes-a-s`).
@@ -383,6 +352,8 @@ The provisions are load-bearing:
 **A floor without its assumptions is a wish.** And a floor computed from the wrong bytes is worse than
 no floor, because it will be believed — the trace carries no byte field at all, so every byte figure
 is a *population × per-event-size* model ({numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`), and the model can be wrong by a factor.
+**Measurements:** the envelope gap, the dtype factors and the cliff size —
+{numref}`Evidence %s <ev-floor-assumptions>`.
 
 (sec-declare-it-before-the-rewrite)=
 ### Declare it before the rewrite
@@ -490,8 +461,8 @@ tensors and ignoring the state the next step depends on.
 **1. It is often TIMING-invisible.** Cache buffers are allocated at their full size regardless of
 contents, so attention runs the same ops over the same memory whether the cache holds real history or
 zeros. **The harness's timing can be right while the computation is wrong.** The byte difference
-scales with context — for Qwen3.6 at 2,048 tokens the KV read is ~84 MB/token against a 1.13 GB/token
-MoE floor, but at 32 k it is ~13 % of the step — so timing will not reliably tell you either way.
+scales with context, so timing will not reliably tell you either way —
+{numref}`Evidence %s <ev-kv-cache-size>`.
 
 **2. It is GATE-invisible, and this is the dangerous one.** If the cache is missing from *both* the
 inputs and the outputs, the reference and the rewrite both see the same empty cache, they agree, and
@@ -562,11 +533,11 @@ the ordered-integer key differs per format. Use a per-format instrument, not a g
 (sec-the-gate-must-run-the-region-the-engine-runs)=
 ### The gate must run the region the engine runs
 
-**An eager harness measures a different program, not a cheaper version of the same one.** This
-project has measured that gap at **81×** — an expert kernel at **29 ms eager against 0.356 ms
-compiled** — so an eager number is **not a lower bound** on the compiled number and cannot stand in
-for it. Worse, and this is the defect that motivated this subsection: **an eager pass says nothing
-about whether the compiled path exists at all.**
+**An eager harness measures a different program, not a cheaper version of the same one.** The gap
+is large and the ordering can differ, so an eager number is **not** a lower bound on the compiled
+number and cannot stand in for it ({numref}`Evidence %s <ev-eager-vs-compiled>`). Worse, and this is
+the defect that motivated this subsection: **an eager pass says nothing about whether the compiled
+path exists at all.**
 
 The case. A change to a `torch.compile`d decode path was gated by a **bit-exact CPU harness that
 called the layout function directly**. **All 38 cases passed.** The change keyed a cache on
@@ -586,12 +557,10 @@ torch._dynamo.exc.Unsupported: Comparison on compile-time-only id or hash value
    geometry id computed from config at construction — and **thread it in as an argument**.
 2. **The `id()` crash is the lucky case, and it is conditional.** It fires when the tensor is
    **produced inside** the traced region. `id()` of a **passed-in** tensor does **not** raise — so a
-   negative control built that way passes on the buggy construct and proves nothing. *(Verified
-   independently on torch 2.13, CPU-only: an in-region `id()` used in a **comparison** raises
-   `Comparison on compile-time-only id or hash value`; the same `id()` used as a **dict key or
-   membership test** raises `Reconstruction of FakeIdVariable`. **Which message you get depends on
-   how the id is USED, not on where the cache lives** — so do not teach the message, teach the
-   construct.)*
+   negative control built that way passes on the buggy construct and proves nothing. **Which message
+   you get depends on how the id is USED, not on where the cache lives** — so do not teach the
+   message, teach the construct. *(The two messages, verified on torch 2.13 CPU-only:
+   {numref}`Evidence %s <ev-gate-case-matrix>`.)*
 3. **An identity test that does not crash is not therefore correct.** `base[0] is selected` traces
    **silently**, and on that build its compiled result *matched* the eager branch — because dynamo
    reuses its wrapper object across calls, so `is` compared `True` by accident. **Under dynamo such a
@@ -606,8 +575,8 @@ torch._dynamo.exc.Unsupported: Comparison on compile-time-only id or hash value
    output may be compared too, but it is the weaker arm and must not be the only one.
 
 **Pre-warm is not "call it twice".** With `dynamic=True` dynamo traces once static and once dynamic,
-so the second call **re-traces by design**; **three** calls were needed before the graph count stopped
-moving. And the evidence that the compiled path ran must come from **dynamo's own counters**
+so the second call **re-traces by design**; more than two calls are needed before the graph count
+stops moving ({numref}`Evidence %s <ev-gate-case-matrix>`). And the evidence that the compiled path ran must come from **dynamo's own counters**
 (`unique_graphs`, `calls_captured`) — **not** from a counter mutated inside the body, because that
 mutation is itself a side effect dynamo re-traces on, and it defeats the cache it was meant to
 observe. Assert: the final call captures **no new graph and no new calls**.
@@ -634,37 +603,18 @@ expect**.
 execute the compiled region.**
 
 A dict entry **written on one call and read on a later call inside a traced region is a graph
-constant.** Measured, `backend="eager"`, `dynamic=True`, `fullgraph=True`, CPU only:
-
-```python
-CACHE = {}
-def cached(x):
-    hit = CACHE.get("k")
-    if hit is not None:
-        return hit * 2          # <- on a HIT this is a baked constant
-    CACHE["k"] = x + 1
-    return CACHE["k"] * 2
-```
-
-| call | result | |
-|---|---|---|
-| write-then-read **within one call** | `22.0` / `202.0` for inputs 10 / 100 | follows the data |
-| read on a **hit**, after a trace call with `0.0` | `2.0` / `2.0` for inputs 10 / 100 | **the input is ignored** |
+constant.**
 
 **The hit is what bakes.** And the hazard is worse than two calls: put **two uses of the same cached
 helper inside one traced region** and the *second* use reads what the first wrote, during the same
-trace. Measured — a region calling `inner(x) + inner(x + 1000.0)`:
-
-| clear point | `outer(10)` | `outer(20)` | correct |
-|---|---:|---:|---|
-| **none** | 44.0 | **44.0** | 2044 / 2084 — input ignored **entirely**, across calls |
-| **top of the traced region** | 44.0 | **84.0** | still wrong — the **in-trace** reuse survives |
-| **top of each use** | **2044.0** | **2084.0** | correct |
+trace.
 
 **So "clear the cache at the top of the traced body" does not make it safe** — a per-*region* clear
 fixes the cross-call staleness and leaves the reuse **inside** the trace. The mechanism is that the
 clear executes **once per trace**, at trace time, while the hit lands on a **later use in the same
 trace**. Only a per-use clear, or no cache at all, is safe.
+
+**Measurements:** the three clear-point rows and the hit table — {numref}`Evidence %s <ev-gate-case-matrix>`.
 
 **Rules:**
 
@@ -694,7 +644,8 @@ section as a runnable, CPU-only gate with a `--selftest` that fails on the buggy
 ### A green gate is evidence about its case matrix, not about the code
 
 **Three times in one day a gate passed on code that could not run, and each time the assertion was
-fine. The defect was always what the gate never tried:**
+fine. The defect was always what the gate never tried.** The three, with what each missed —
+{numref}`Evidence %s <ev-gate-case-matrix>`:
 
 | gate | passed | what it could not see |
 |---|---|---|
@@ -705,9 +656,9 @@ fine. The defect was always what the gate never tried:**
 **The last one is the important one, because it is the cheap check everyone reaches for.** A
 mechanical backstop — walk the AST of the run's own `source/` snapshot and reject `id(...)` and any
 non-`None` identity test inside the traced function — is **necessary but not sufficient**. **Not a
-grep:** a docstring that *describes* `id(tensor)` is not a construct, and `x is None` is legitimate; a
-textual version produced **19 false positives on a correct tree**, which is how a backstop gets
-switched off. And even a correct AST check catches **only the textual class** — an op whose meta
+grep:** a docstring that *describes* `id(tensor)` is not a construct, and `x is None` is legitimate;
+a textual version produces false positives on a correct tree, which is how a backstop gets switched
+off ({numref}`Evidence %s <ev-gate-case-matrix>`). And even a correct AST check catches **only the textual class** — an op whose meta
 asserts a shape the caller gets wrong is not a textual defect and **no grep can see it. The only thing
 that catches that class is executing the compiled region.**
 
@@ -757,17 +708,15 @@ tuned into agreement is measuring itself.
 Two failures this section's comparison caught but did not warn about, both from building a single-op
 harness for a real model:
 
-**1. Eager is not merely slower — it ranks differently.** The same op measured **29–31 ms eager** and
-**0.356 ms compiled** (`hpu_backend`, `fullgraph=True`, `dynamic=False`) — an **81–87×** difference —
-and the eager ranking was ordered by **launch cost, not device time**. **Any harness that calls an op
-without compiling it is measuring launch overhead**, so a comparison across variants taken eagerly can
-be confidently, orderedly, wrong ({numref}`sec-the-gate-must-run-the-region-the-engine-runs`).
+**1. Eager is not merely slower — it ranks differently.** The eager ranking is ordered by **launch
+cost, not device time**. **Any harness that calls an op without compiling it is measuring launch
+overhead**, so a comparison across variants taken eagerly can be confidently, orderedly, wrong
+({numref}`sec-the-gate-must-run-the-region-the-engine-runs`).
 
-**2. Position in the process dominates when more than two variants share it.** A 4-variant sweep
-reported the production selection as **2.3× slower** than an alternative. The same A/B run **in both
-orders, two variants per process**, came back **equal** — 0.308 / 0.306 ms and 0.308 / 0.317 ms. The
-first variant pays the **cold ~130 MiB weight read**, and later ones inherit a different cache and
-compile state.
+**2. Position in the process dominates when more than two variants share it.** A multi-variant sweep
+can report a confident, ordered ranking that a two-variant, both-orders A/B refutes — the first
+variant pays a cold weight read, and later ones inherit a different cache and compile state.
+**Measurements:** both effects, with their numbers — {numref}`Evidence %s <ev-eager-vs-compiled>`.
 
 **⇒ Add to the proxy check: two variants per process, both orders, quote min and median together.**
 Without it a multi-way sweep produces confident, ordered, wrong rankings — **and it looks like
@@ -818,7 +767,7 @@ removed work it was supposed to keep.
 Once per span, when the harness has stopped improving. One full run with the replacement in place,
 and compare against the same full run before it.
 
-**Consider confirming at the step rung first ({numref}`sec-how-big-should-a-span-be`).** A one-token decode harness costs ~5.8 ms per
+**Consider confirming at the step rung first ({numref}`sec-how-big-should-a-span-be`).** A one-token decode harness costs milliseconds per
 iteration against a full run's minutes, and it already catches what a block harness structurally
 cannot: cross-recipe effects, staging the compiler chose, and the host cost per submission. If the
 win does not survive the step rung, the full run will only confirm that more expensively — and if it
@@ -842,8 +791,8 @@ than from another full run.
 
 **The harness that measures itself.** The fastest harness is not the goal — a *faithful* one is. The
 manual's own dead-end register has the canonical case: a component benchmark silently destroyed by
-`torch.stack([a, a])` — the same tensor twice, **75× slower** than two distinct tensors — and the
-number was believed ({numref}`sec-the-dead-end-register` dead end 10). Every harness should be assumed to be measuring itself until
+`torch.stack([a, a])` — the same tensor twice, far slower than two distinct tensors — and the number
+was believed ({numref}`sec-the-dead-end-register` dead end 10). Every harness should be assumed to be measuring itself until
 the proxy check says otherwise.
 
 **Reimplementing the span.** Write the harness so it calls the model's own function. A reimplemented
