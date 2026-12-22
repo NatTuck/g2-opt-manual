@@ -1,5 +1,11 @@
 # Manual refactor — handoff 1
 
+> **HISTORICAL — superseded.** This note records the state *before* the refactor ran and
+> describes the old 10-chapter layout (`01-basics` … `09-tpc-kernels`). The reorganisation,
+> the split and the renumbering have since been done; see the commits on
+> `refactor/manual-structure` and the current `README.md` / `index.md` for the live structure.
+> Kept for the record of what was decided and why. Do not follow its file names.
+
 **State as of 2026-12-22.** The manual is mid-refactor: the Sphinx/MyST tooling is in place and
 the cross-reference migration has been run, but the **content split (main chapter vs evidence) and
 the chapter reorganisation have not started**. Everything below is uncommitted working-tree state
