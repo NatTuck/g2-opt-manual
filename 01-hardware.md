@@ -15,7 +15,7 @@ the routes that do not work, how to observe it, what it is worth, and how to bri
 **Evidence:** {doc}`evidence/01-hardware` carries the measurements, provenance tables, source
 reads and the UNKNOWN register this chapter cites.
 
-Example code for this chapter lives in [`examples/01-basics/`](examples/01-basics/README.md).
+Example code for this chapter lives in [`examples/01-hardware/`](examples/01-hardware/README.md).
 
 (sec-the-three-engines)=
 ## The three engines
@@ -117,7 +117,7 @@ id   engine  logical  type         guid                          exec  bundle  o
 444  TPC     False    fused_kernel_0xDD31D959_1_f32  fused_..._1  8     None    [391,392,393]
 ```
 
-**MEASURED.** See [`examples/01-basics/dump_post_graphs.py`](examples/01-basics/dump_post_graphs.py)
+**MEASURED.** See [`examples/01-hardware/dump_post_graphs.py`](examples/01-hardware/dump_post_graphs.py)
 for how to produce this yourself.
 
 > **Do not count nodes naively.** Two traps, both measured: (a) `is_logical=true` marks **only
@@ -298,7 +298,7 @@ alone — which is exactly the failure mode {numref}`sec-markers-and-what-a-dura
 
 **How to tell them apart:** count events by `args["HW event name"]`, not by the op name you
 called. A TPC copy shows up on the TPC tids; a real DMA transfer shows up on the DMA tids. See
-[`examples/01-basics/trace_engines.py`](examples/01-basics/trace_engines.py).
+[`examples/01-hardware/trace_engines.py`](examples/01-hardware/trace_engines.py).
 
 ### Why the 512 MiB point was wrong, and how it survived
 
@@ -614,9 +614,9 @@ Three introspection routes, all of which we used to produce this chapter:
 
 | route | what it gives | example |
 |---|---|---|
-| **`DUMP_POST_GRAPHS=<dir>`** | one JSON per compiled graph with a **literal per-node `"engine"` field**, plus `guid`, `type`, `is_logical`, `origin_nodes`, `exec_order_idx`, `bundle_index`, and the cost fields ({numref}`sec-the-cost-models-and-their-error-signs`) | [`dump_post_graphs.py`](examples/01-basics/dump_post_graphs.py) |
+| **`DUMP_POST_GRAPHS=<dir>`** | one JSON per compiled graph with a **literal per-node `"engine"` field**, plus `guid`, `type`, `is_logical`, `origin_nodes`, `exec_order_idx`, `bundle_index`, and the cost fields ({numref}`sec-the-cost-models-and-their-error-signs`) | [`dump_post_graphs.py`](examples/01-hardware/dump_post_graphs.py) |
 | **`LOG_LEVEL_ALL=2` alone** | per-recipe arc jobs naming the engines: `(for 0[TPC])`, `(for 1[MME])`, `(for 2[DMA])` — the cheapest independent confirmation | same example, second half |
-| **the SynapseAI C++ API** | build and launch a graph yourself; enumerate the recipe's launch tensors; read the GC's own node-type GUID table | [`synapse_cpp_minimal.cpp`](examples/01-basics/synapse_cpp_minimal.cpp) |
+| **the SynapseAI C++ API** | build and launch a graph yourself; enumerate the recipe's launch tensors; read the GC's own node-type GUID table | [`synapse_cpp_minimal.cpp`](examples/01-hardware/synapse_cpp_minimal.cpp) |
 
 Two gotchas worth knowing before you try them:
 

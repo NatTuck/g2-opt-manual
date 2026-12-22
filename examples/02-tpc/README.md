@@ -1,6 +1,6 @@
-# `examples/09-tpc-kernel` — a complete FP32 `add 1` TPC kernel
+# `examples/02-tpc` — a complete FP32 `add 1` TPC kernel
 
-The worked example for [chapter 9](../../09-tpc-kernels.md). It is a **complete, minimal, running**
+The worked example for [chapter 2](../../02-tpc.md). It is a **complete, minimal, running**
 custom TPC kernel for Gaudi 2: one device kernel, one host glue library, one PyTorch op.
 
 * **device kernel** — `tpc_kernel_lib/kernels/gaudi2/add1_fwd_f32_gaudi2.c`
@@ -93,7 +93,7 @@ python3 check_torch_compile.py
 ## Layout
 
 ```
-examples/09-tpc-kernel/
+examples/02-tpc/
 ├── build.sh                      # device ELF -> embed -> glue .so -> torch extension
 ├── run.sh                        # demo + test, with the environment set
 ├── add1_demo.py                  # 64 fives in, 64 sixes out

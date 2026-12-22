@@ -1,4 +1,4 @@
-# Examples — Chapter 6 (The fast iteration workflow)
+# Examples — Chapter 9 (The fast iteration workflow)
 
 **Two files**, and only one of them is a template. The workflow's whole point is that each span is
 different, so the harness is built per span against captured data — but the *gate* is the part that

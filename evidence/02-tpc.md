@@ -47,7 +47,7 @@ hash it feeds in is 0 ({numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind
 
 ## Provenance of every figure
 
-Paths without a leading `examples/` are files in `examples/09-tpc-kernel/`. "measured" means run in this
+Paths without a leading `examples/` are files in `examples/02-tpc/`. "measured" means run in this
 container, with the command given.
 
 | figure(s) | value | provenance |

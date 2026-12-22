@@ -1,6 +1,6 @@
-# Examples — Chapter 3 (Porting a large language model to HPU)
+# Examples — Chapter 10 (Porting a large language model to HPU)
 
-Illustrative programs for the porting material in [`../../03-porting.md`](../../03-porting.md).
+Illustrative programs for the porting material in [`../../10-porting.md`](../../10-porting.md).
 
 **Status:** annotated sketches. They were **not executed in this repository** — no HPU was used to
 produce them. The valuable part is the *shape* of the code and the **"what to look for"** notes,

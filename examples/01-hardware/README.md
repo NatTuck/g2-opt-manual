@@ -1,6 +1,6 @@
-# Examples — Chapter 1 (Gaudi/HPU Basics)
+# Examples — Chapter 1 (Hardware)
 
-Small, illustrative programs for the hardware model in [`../../01-basics.md`](../../01-basics.md).
+Small, illustrative programs for the hardware model in [`../../01-hardware.md`](../../01-hardware.md).
 
 **Status:** these are distilled from code that *was* run and verified on Gaudi 2, but they have
 **not been re-run in this repository**. They are illustrative skeletons: the API call sequences

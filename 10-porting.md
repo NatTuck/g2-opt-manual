@@ -21,7 +21,7 @@ resource right for each phase before optimising anything inside it.
 reads, the dead-end register, the UNKNOWN register, and what this chapter deliberately does not
 claim.
 
-Example code for this chapter lives in [`examples/03-porting/`](examples/03-porting/README.md).
+Example code for this chapter lives in [`examples/10-porting/`](examples/10-porting/README.md).
 
 (sec-the-porting-order)=
 ## The porting order

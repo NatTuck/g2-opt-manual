@@ -1,6 +1,6 @@
-# Chapter 2 examples — small programs and regions
+# Examples — Chapter 7 (Overlap and submission structure)
 
-Companion code for [chapter 2](../../02-regions.md). Each file is self-contained, annotated with
+Companion code for [chapter 7](../../07-overlap.md). Each file is self-contained, annotated with
 **what to look for**, and prints its own verdict.
 
 | file | runs on | what it shows |

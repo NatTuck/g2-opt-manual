@@ -219,7 +219,7 @@ ours.
 - **Watch for compilation during steady state.** If the count grows while the workload runs, then some
   shape or some integer is **not covered by warmup** — and **any timing measured over that window is
   invalid.** This is a hard gate in the porting checklist ({numref}`sec-the-porting-checklist`), and
-  [`examples/03-porting/specialization_probe.py`](examples/03-porting/specialization_probe.py)
+  [`examples/10-porting/specialization_probe.py`](examples/10-porting/specialization_probe.py)
   measures it at both compile levels.
 - **The per-layer structure is where the count comes from, so that is where to look** if you want to
   reduce it — and {doc}`07-overlap` explains why reducing it is not automatically a win.

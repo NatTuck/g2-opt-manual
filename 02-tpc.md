@@ -16,7 +16,7 @@ grouping of IR nodes, unrelated to issue. Do not carry a fact from one to the ot
 **Evidence:** {doc}`evidence/02-tpc` carries the measurements, provenance tables, source
 reads and the UNKNOWN register this chapter cites.
 
-Example code for this chapter lives in [`examples/09-tpc-kernel/`](examples/09-tpc-kernel/README.md).
+Example code for this chapter lives in [`examples/02-tpc/`](examples/02-tpc/README.md).
 
 (sec-three-levels-of-concurrency-each-with-its-own-unit)=
 ## Three levels of concurrency — each with its own unit
@@ -1384,7 +1384,7 @@ trace events: 524   events named 'add1_fwd_f32_gaudi2': 120
   traffic: 8.39 MB over 3.799 us = 2.21 TB/s
 ```
 
-**MEASURED** (`examples/09-tpc-kernel/check_guid_in_trace.py`, 1024 × 1024 `f32`). Five things are
+**MEASURED** (`examples/02-tpc/check_guid_in_trace.py`, 1024 × 1024 `f32`). Five things are
 load-bearing:
 
 * **The event's `name` is the GUID** — the identity chain's first link. If it does not appear, the kernel did

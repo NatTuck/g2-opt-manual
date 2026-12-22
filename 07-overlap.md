@@ -17,7 +17,7 @@ claims are measurement artefacts until proven otherwise.
 **Evidence:** {doc}`evidence/07-overlap` carries the measurements, provenance tables, source
 reads and the register of what this chapter does not establish.
 
-Example code for this chapter lives in [`examples/02-regions/`](examples/02-regions/README.md).
+Example code for this chapter lives in [`examples/07-overlap/`](examples/07-overlap/README.md).
 
 (sec-the-four-condition-overlap-law)=
 ## The four-condition overlap law
@@ -1192,14 +1192,14 @@ Working through this list on a region that "does not overlap" finds the cause in
 (sec-examples)=
 ## Examples
 
-Runnable code for this chapter is in [`examples/02-regions/`](examples/02-regions/README.md). Each file is
+Runnable code for this chapter is in [`examples/07-overlap/`](examples/07-overlap/README.md). Each file is
 self-contained and annotated with **what to look for**:
 
 | file | what it demonstrates |
 |---|---|
-| [`01_two_engine_recipe.py`](examples/02-regions/01_two_engine_recipe.py) | the minimal two-engine recipe: an independent TPC op and MME op in **one** `torch.compile` region. Read this first — it is the smallest thing that overlaps. |
-| [`02_region_that_overlaps_and_one_that_does_not.py`](examples/02-regions/02_region_that_overlaps_and_one_that_does_not.py) | the same two ops, twice: once independent (overlaps) and once with a single dataflow edge (does not). The one-line difference is {numref}`sec-the-four-condition-overlap-law` condition 3. |
-| [`03_inspect_graph_dumps.py`](examples/02-regions/03_inspect_graph_dumps.py) | how to read a `DUMP_POST_GRAPHS` directory: per-node `engine`, recipe membership, modelled cost. Uses `os.walk` (the `**` trap) and parses `mme_node_strategy` by field (the substring trap). |
+| [`01_two_engine_recipe.py`](examples/07-overlap/01_two_engine_recipe.py) | the minimal two-engine recipe: an independent TPC op and MME op in **one** `torch.compile` region. Read this first — it is the smallest thing that overlaps. |
+| [`02_region_that_overlaps_and_one_that_does_not.py`](examples/07-overlap/02_region_that_overlaps_and_one_that_does_not.py) | the same two ops, twice: once independent (overlaps) and once with a single dataflow edge (does not). The one-line difference is {numref}`sec-the-four-condition-overlap-law` condition 3. |
+| [`03_inspect_graph_dumps.py`](examples/07-overlap/03_inspect_graph_dumps.py) | how to read a `DUMP_POST_GRAPHS` directory: per-node `engine`, recipe membership, modelled cost. Uses `os.walk` (the `**` trap) and parses `mme_node_strategy` by field (the substring trap). |
 
-See also [`examples/02-regions/README.md`](examples/02-regions/README.md) for the environment these
+See also [`examples/07-overlap/README.md`](examples/07-overlap/README.md) for the environment these
 were run in and the traps that bite first.

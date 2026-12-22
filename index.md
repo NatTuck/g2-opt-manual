@@ -80,12 +80,12 @@ notes/tier1-verification-2026-11-07
 :hidden:
 :caption: Examples
 
-examples/01-basics/README
-examples/02-regions/README
-examples/03-porting/README
-examples/05-profiling/README
-examples/06-workflow/README
-examples/09-tpc-kernel/README
+examples/01-hardware/README
+examples/07-overlap/README
+examples/10-porting/README
+examples/08-profiling/README
+examples/09-iteration/README
+examples/02-tpc/README
 experiments/README
 ```
 

@@ -126,7 +126,7 @@ and is a different, smaller quantity (~21.7 ms). Do not substitute one for the o
 must never be read as "waiting on the network": it is the absence of an event, not the absence of
 work, and the gap is unattributable in such a capture in either direction.
 
-[`gap_histogram.py`](../examples/01-basics/gap_histogram.py) does all of this from a trace you already
+[`gap_histogram.py`](../examples/01-hardware/gap_histogram.py) does all of this from a trace you already
 have, CPU-only. Its `--selftest` proves the alignment test can see alignment when it is there
 (**12 of 12** injected aligned holes found; **0 of 149** in the noise-only control). That control
 earned its place: the first version of the test double-subtracted the start from the width and
@@ -310,7 +310,7 @@ host-bound.
 (ev-worked-example)=
 ## The worked example, measured
 
-`examples/05-profiling/` carries a program built so the answer is known in advance — three blocks,
+`examples/08-profiling/` carries a program built so the answer is known in advance — three blocks,
 one engine each, each its own `torch.compile` region, called from an **uncompiled** driver:
 
 | source location | compile id | recipe | dump | node types | engine union |

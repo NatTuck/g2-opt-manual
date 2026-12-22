@@ -1,6 +1,6 @@
-# Examples — Chapter 5 (Profiling and the identity chain)
+# Examples — Chapter 8 (Profiling and the identity chain)
 
-The three programs that produced chapter 5's measurements. Unlike most examples in this manual,
+The three programs that produced chapter 8's measurements. Unlike most examples in this manual,
 **these were run on a real Gaudi 2 on 2026-10-21** and their outputs are archived
 (`Archive/by-date/2026-10-21/recipe-chain/`).
 

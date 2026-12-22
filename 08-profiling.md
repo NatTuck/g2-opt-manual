@@ -11,7 +11,7 @@ recipes and then to code is a *timing* instrument, not a *diagnostic* one — an
 **Evidence:** {doc}`evidence/08-profiling` carries the measurements, provenance tables, source
 reads and the register of what this chapter does not establish.
 
-Example code for this chapter lives in [`examples/05-profiling/`](examples/05-profiling/README.md).
+Example code for this chapter lives in [`examples/08-profiling/`](examples/08-profiling/README.md).
 
 ---
 
@@ -87,7 +87,7 @@ rate obtained from holes drawn at the same density.
 must never be read as "waiting on the network": it is the absence of an event, not the absence of
 work.
 
-[`gap_histogram.py`](examples/01-basics/gap_histogram.py) does all of this from a trace you already
+[`gap_histogram.py`](examples/01-hardware/gap_histogram.py) does all of this from a trace you already
 have, CPU-only. Its `--selftest` proves the alignment test can see alignment when it is there, and
 a control on it earned its place: the first version double-subtracted the start from the width and
 reported 0 % aligned on both populations.
@@ -110,7 +110,7 @@ and your trace contains only `cpu_op` / `privateuse1_runtime` events — **no `k
 **Pre-flight every trace.** Before trusting any trace, run a ~20-line probe that does a known
 small matmul under the profiler and prints a histogram of event categories. If you do not see
 `kernel` and `hpu_op` in the histogram, the shim is wrong and nothing downstream is worth
-reading. See [`examples/01-basics/devprobe.py`](examples/01-basics/devprobe.py) — it is short
+reading. See [`examples/01-hardware/devprobe.py`](examples/01-hardware/devprobe.py) — it is short
 enough to read in full.
 
 **One more trap, same family:** collecting **CPU** activity alongside HPU activity inflates the
@@ -471,7 +471,7 @@ context, and initialising one there reserves the device and breaks worker init.*
 (sec-the-worked-example)=
 ## The worked example
 
-`examples/05-profiling/` carries a program built so the answer is known in advance — three blocks,
+`examples/08-profiling/` carries a program built so the answer is known in advance — three blocks,
 one engine each, each its own `torch.compile` region, called from an **uncompiled** driver.
 `attribute_chain.py` prints the attribution table and then **verifies it**: each block's dominant
 engine, measured, is compared against the engine the code was written to use.

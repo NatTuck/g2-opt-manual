@@ -38,6 +38,7 @@ exclude_patterns = [
     "_build",
     "AGENTS.md",
     "**/__pycache__",
+    "tools",
 ]
 
 # Section numbering: chapters are numbered by the toctree, sections by

@@ -11,7 +11,7 @@ follows from that ratio.
 **Evidence:** {doc}`evidence/09-iteration` carries the measurements, provenance tables, source
 reads and the register of what this chapter does not establish.
 
-Example code for this chapter lives in [`examples/06-workflow/`](examples/06-workflow/README.md).
+Example code for this chapter lives in [`examples/09-iteration/`](examples/09-iteration/README.md).
 
 (sec-why-cutting-at-a-recipe-boundary-works)=
 ## Why cutting at a recipe boundary works
@@ -687,7 +687,7 @@ trace**. Only a per-use clear, or no cache at all, is safe.
 > caches — not an anecdote, and not something a larger matrix of self-consistent inputs can substitute
 > for. It is a property of the **inputs**, not of the assertion.
 
-[`examples/06-workflow/traced_state_gate.py`](examples/06-workflow/traced_state_gate.py) is this
+[`examples/09-iteration/traced_state_gate.py`](examples/09-iteration/traced_state_gate.py) is this
 section as a runnable, CPU-only gate with a `--selftest` that fails on the buggy construct.
 
 (sec-a-green-gate-is-evidence-about-its-case-matrix-not-about-the)=

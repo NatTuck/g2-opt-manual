@@ -239,7 +239,7 @@ and **fp32 scales by 2.0**. The real (dequantized) value is preserved while the 
 DEFAULT exponent bias (7); a port that selects another bias needs its own analysis ({numref}`sec-what-the-device-s-fp8-actually-is-settled`).**
 **MEASURED**
 
-See [`examples/03-porting/fp8_scale_adjustment.py`](examples/03-porting/fp8_scale_adjustment.py) for
+See [`examples/10-porting/fp8_scale_adjustment.py`](examples/10-porting/fp8_scale_adjustment.py) for
 the annotated wrapper logic.
 
 (sec-the-order-criticality-read-this-twice)=
