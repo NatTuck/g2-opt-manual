@@ -19,7 +19,7 @@ chapters. Workload-specific numbers are **[DSv4F]** (DeepSeek V4 Flash, TP4, one
 | **node** | one op in that graph, carrying a **placement** (`hpu_cluster` or `eager`) |
 | **eager placement** | an op the partitioner will not cluster; it runs outside every recipe. **Not** the same thing as eager *mode*. |
 | **lazy mode** | `PT_HPU_LAZY_MODE=1` — the legacy execution model: ops accumulate into an implicit graph closed at a mark-step. **Legacy; not the default; not a viable target.** |
-| **eager mode** | `PT_HPU_LAZY_MODE=0` — ops execute as issued; **each op still compiles to its own one-node recipe** (there is no region recipe). A reference point, never an option: N one-node recipes is N submissions and N program downloads. → *{doc}`06-fast-iteration`* |
+| **eager mode** | `PT_HPU_LAZY_MODE=0` — ops execute as issued; **each op still compiles to its own one-node recipe** (there is no region recipe). A reference point, never an option: N one-node recipes is N submissions and N program downloads. → *{doc}`09-iteration`* |
 | **compiled mode** | `torch.compile(fn, backend="hpu_backend")` — **the only supported target.** Modern vLLM Gaudi is `torch.compile`-only. |
 | **recipe** | one compiled binary — **one per maximal contiguous run of clusterable nodes**. The region is partitioned *before* it becomes a recipe, so a `torch.compile` boundary is **not** a recipe boundary. → *{numref}`sec-the-op-engine-map`, {numref}`sec-the-four-condition-overlap-law`* |
 | **submission** | one Synapse `Launch` — the only unit the scheduler co-schedules *within* |
@@ -33,7 +33,7 @@ An `eager`-placed node runs **outside** every recipe, splits the recipe run, and
 
 **The default is non-lazy.** The shipped bridge disables autoload only when `PT_HPU_LAZY_MODE=1`, and
 the vendor comment claiming "the default mode is lazy" is **stale** — an instance of the "stale claim
-to watch for" pattern below. The citations and the layer analysis are in *{doc}`08-compilation`*.
+to watch for" pattern below. The citations and the layer analysis are in *{doc}`05-synapse`*.
 
 ---
 
@@ -124,7 +124,7 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
 
 ---
 
-## Hardware pocket card → *{doc}`01-basics`*
+## Hardware pocket card → *{doc}`01-hardware`*
 
 - **Engines:** 24 TPC (elementwise/reduce/gather/casts/softmax/custom kernels) · 4 MME (matmul only) ·
   8 DMA tids, 5 carrying HBM↔SRAM traffic — **one transfer at a time per lane, lanes chosen per-transfer
@@ -151,7 +151,7 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
 
 ---
 
-## Writing a TPC kernel → *{doc}`04-execution-model` (the model), {doc}`09-tpc-kernels` (the workflow)*
+## Writing a TPC kernel → *{doc}`02-tpc` (the model), {doc}`02-tpc` (the workflow)*
 
 - **The cost currency is the VLIW bundle, not the instruction** — the device retires ~one bundle per
   cycle (~0.556 ns at 1.8 GHz); one vector slot per bundle, so the floor is the vector-op count. Count
@@ -178,7 +178,7 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
   it. An **enabled** disk recipe cache cannot coexist with that list — the bridge's own env-flag
   validation rejects it as "not a regular file" — and that cache's key is a **constant**, so a rebuilt
   kernel is served the *stale* recipe. Gate bit-exactly on a value that is not 0 or 1, and prove the
-  gate fails. → *{doc}`09-tpc-kernels`*
+  gate fails. → *{doc}`02-tpc`*
 
 ---
 
@@ -206,7 +206,7 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
 
 ---
 
-## Porting doctrine → *{doc}`03-porting`*
+## Porting doctrine → *{doc}`10-porting`*
 
 - **Prefill and decode bind on different resources, and the doctrine inverts.** Decode at bs=1 is
   **weight-read bound**: compute the byte floor from the config and checkpoint headers — *not* from a
@@ -232,7 +232,7 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
 
 ---
 
-## Profiling: identity is a run-time decision → *{doc}`05-profiling`*
+## Profiling: identity is a run-time decision → *{doc}`08-profiling`*
 
 - **Set `TORCH_TRACE` and `DUMP_POST_GRAPHS` before the run** (plus a cold recipe cache — a warm cache
   yields an empty dump; `mkdir -p` the directory; per-rank directories under TP). A trace without them
@@ -251,7 +251,7 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
   a claim about the instrument first** — check whether the emitter is env-gated before reading "never
   happened". → *{numref}`sec-four-traps-that-cost-runs`*
 
-## The iteration workflow → *{doc}`06-fast-iteration`*
+## The iteration workflow → *{doc}`09-iteration`*
 
 A full model run costs minutes; a span harness costs seconds (~100×). **One attributed profile → pick a
 span at a recipe boundary → compute the floor and its binding regime first (bytes / FLOPs / launches),
@@ -268,14 +268,14 @@ union, op count, launch count and busy fraction together → confirm in situ onc
   *arbitrary* under dynamo. Thread tensors as graph arguments. A bit-exact gate on self-consistent
   inputs cannot detect this: the required case class is **same shape, different data**. The negative
   control must fail on the pre-fix code.
-- Eager is not a cheaper version of the compiled program — it is a different one ({doc}`06-fast-iteration`);
+- Eager is not a cheaper version of the compiled program — it is a different one ({doc}`09-iteration`);
   a gate that never executes the compiled path cannot see that the compiled path exists. A confirmation
   that comes back flat is a result: the span was not on the critical path, or the change moved cost into
   the host term.
 
 ---
 
-## The SRAM → *{doc}`07-sram`*
+## The SRAM → *{doc}`01-hardware`*
 
 **You cannot place a tensor in SRAM from your own code — placement is the graph compiler's decision.**
 `synDeviceMalloc` at an SRAM address returns `synSuccess` and hands back DRAM; a TPC kernel has 32-bit

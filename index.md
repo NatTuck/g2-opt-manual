@@ -10,17 +10,46 @@
 ```{toctree}
 :maxdepth: 2
 :numbered:
-:caption: Chapters
+:caption: Part I — Reference
 
-01-basics
-02-regions
-03-porting
-04-execution-model
-05-profiling
-06-fast-iteration
-07-sram
-08-compilation
-09-tpc-kernels
+01-hardware
+02-tpc
+03-mme-dma
+04-scal
+05-synapse
+06-pytorch
+```
+
+```{toctree}
+:maxdepth: 2
+:numbered:
+:caption: Part II — Method
+
+07-overlap
+08-profiling
+09-iteration
+10-porting
+11-quantization
+12-multi-device
+```
+
+```{toctree}
+:maxdepth: 2
+:numbered:
+:caption: Evidence
+
+evidence/01-hardware
+evidence/02-tpc
+evidence/03-mme-dma
+evidence/04-scal
+evidence/05-synapse
+evidence/06-pytorch
+evidence/07-overlap
+evidence/08-profiling
+evidence/09-iteration
+evidence/10-porting
+evidence/11-quantization
+evidence/12-multi-device
 ```
 
 ```{toctree}
@@ -40,6 +69,7 @@ notes/gaudi-cookbook
 notes/gaudirun-scout-report
 notes/int64-on-hpu
 notes/josephur-softmax-bug
+notes/manual-handoff1
 notes/recipe-launch-notes
 notes/recipe-residency-and-memory-budget
 notes/single-card-strata

@@ -1,15 +1,6 @@
-# The fast iteration workflow
+# Iteration
 
-**The loop this chapter describes is how optimisation actually gets done on this hardware.** A full
-run of a ported model costs minutes to hours; a span harness costs seconds. Everything else here
-follows from that ratio.
-
-Measured, on the run that produced chapter 5's real-model example: **1,053 s** to load
-`Qwen3.6-35B-A3B-FP8` and get a first token. A span harness for one recipe of that model runs in
-seconds. That is the ~100× that makes an iterate-in-isolation workflow worth building, and it is the
-only argument this chapter needs.
-
----
+<!-- kind: method -->
 
 (sec-why-cutting-at-a-recipe-boundary-works)=
 ## Why cutting at a recipe boundary works
@@ -499,7 +490,7 @@ outputs — those are the numbers that move when the span is not the span.
 
 #### The audit: diff the capture against the recipe's own tensor table
 
-Do not answer "did I get them all" by inspection. {doc}`05-profiling`'s dump gives, for every node in the
+Do not answer "did I get them all" by inspection. {doc}`08-profiling`'s dump gives, for every node in the
 span's recipe, `input_tensors` / `output_tensors`, resolved through the graph's own `tensors` table
 into `dtype`, `max_shape`, `allocation`, `persistent`, `in_persist_storage` and
 `user_mem_section_index`.
@@ -871,24 +862,3 @@ a fraction of a percent of the step. **Choose by share of the step, not by how c
 a win from noise, you cannot tell which lever to pull, and you have no stopping condition — so you
 stop when you get bored, and "done" becomes a feeling. {numref}`sec-the-conceptual-task-an-optimal-rewrite-against-a-ceiling` exists to prevent this, and the cost of
 skipping it is not a wrong number but an endless loop.
-
----
-
-(sec-what-this-chapter-does-not-establish-3)=
-## What this chapter does not establish
-
-| # | open | what would settle it |
-|---|---|---|
-| 1 | **The Δunion → Δwall transfer has not been measured end to end** for a span optimised in a harness and confirmed in situ. {numref}`sec-why-cutting-at-a-recipe-boundary-works`'s arithmetic is a composition of three measured facts, not a measurement of the workflow itself. | One span, taken through all six steps, with both the harness delta and the in-situ delta recorded. |
-| 2 | **How far a harness can drift before the proxy check matters.** The check compares recipe count, node mix, op counts and union, but no threshold on any of them is calibrated. | Two harnesses of the same span at deliberately different fidelity, and the point at which their speedups diverge. |
-| 3 | **The cost of a faithful multi-card harness** for a span containing a collective — measured only as "expensive", not as a number. | Build one for a collective-bearing span and time the rebuild cycle. |
-| 4 | **Whether a captured span reproduces the in-situ data distribution.** A capture is one sample; a span whose cost depends on data (routed-expert patterns, sparsity) may be unrepresentative. | Compare harness union across several captures against the in-situ union across several steps. |
-| 4a | **No span has yet been *rewritten* against a declared floor.** {numref}`sec-that-span-s-floor-declared-before-any-rewrite` now does the first half on real numbers — floor declared, measured value attributed, gap quantified at **2.5×** — but the rewrite itself has not been attempted and no harness exists for that span. So "the floor was reached" has no worked instance anywhere in this manual. | Build the harness for {numref}`sec-that-span-s-floor-declared-before-any-rewrite`'s span ({numref}`sec-step-3-capture-the-inputs-and-outputs`–6.7), rewrite it ({numref}`sec-the-conceptual-task-an-optimal-rewrite-against-a-ceiling`), and report the achieved/floor ratio — including the case where the floor turns out to be wrong ({numref}`sec-this-is-the-loop-s-stopping-condition`). |
-| 4b | **Which of three explanations owns the 2.5× gap in {numref}`sec-that-span-s-floor-declared-before-any-rewrite`** — a static expert count read where fewer are routed ({numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`), bandwidth not reached at these tile sizes ({numref}`sec-the-measured-curve-and-the-cliff`), or scaffolding around the GEMMs (the same span's prefill recipe carries 1,024 `MoeMultiplexer` nodes). | The rewrite, plus a per-node byte/op accounting of the decode recipe against the 1.132 GB/token the floor assumes. |
-| 5 | **The correctness-gate tier for a span that ends in a reduction over experts.** Bit-exactness is unavailable once routing changes; what bound is defensible is not established here. | A ulp histogram across a set of realistic routing patterns, with the bound declared first. |
-
----
-
-**Tagging convention** as throughout: **MEASURED** / **source read** / **ASSUMED** / **INFERRED** / **UNKNOWN** — see
-`README.md`. The load-time figure is from one run on one box; the seriality and wall-fit figures are
-chapter 3's, quoted with their caveats.

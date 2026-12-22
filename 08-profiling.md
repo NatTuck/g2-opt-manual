@@ -1,14 +1,186 @@
-# Profiling, and the identity chain
+# Profiling
 
-**Read this before you take a profile you intend to act on.** A trace that cannot be joined to
-recipes and then to code is a *timing* instrument, not a *diagnostic* one — and the join is decided
-**before the run**, not during analysis. This chapter is about that decision, the chain it enables,
-and the traps that silently break it.
+<!-- kind: method -->
 
-The statistical material lives where it always did: **{numref}`sec-markers-and-what-a-duration-actually-means`** (what a duration means, markers, unions,
-the gap decomposition), **{numref}`sec-profiling-setup`** (the profiler shim), **{numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that`** (ten rules of measurement discipline),
-**{numref}`sec-the-instrument-dumppostgraphs`** (`DUMP_POST_GRAPHS`). This chapter does not repeat them; it covers **how a profile is tied
-to the code that produced it**, which none of them do.
+(sec-markers-and-what-a-duration-actually-means)=
+## Markers, and what a duration actually means
+
+Every device event carries `args["HW event name"]` — Synapse's **own** per-event label. Coverage
+**98.85 %**; agreement with the tid windows **100 %** over 21.9 M events. **MEASURED.** Use it.
+
+**But the `dur` field on an event is not automatically an execution window.** The markers are not
+all the same kind of thing:
+
+| engine | marker | is `dur` an execution span? |
+|---|---|---|
+| **TPC** | `TPC_SPU_START_TO_SPU_HALT` | **YES** — a real start→halt span (`union ≈ Σ span`, self-overlap 0.000) |
+| **MME** | `MMEH_WB*_MON_TS_BIT1` | **NOT directly** — a *monitor timestamp*; the marker self-overlaps **~4×** its *global* union (an earlier trace gave 2.7×) |
+| **DMA** | `DBG_DMA_TRC_WR_DATA_LAST` | **NOT directly** — a *debug trace* beat; self-overlaps **~14.5×** |
+
+**MEASURED.** Consequence: **every MME or DMA `ms` figure taken from raw marker durations is a
+*marker* figure, not an occupancy figure.**
+
+### The MME's inflation is entirely *cross*-tid
+
+The MME caveat is **weaker than it first looks**, and this is worth getting right because it is
+the difference between "MME timings are useless" and "MME timings are usable":
+
+- MME marker self-overlap is **~4×** on the *global* union — i.e. across all four MME tids. (An
+  earlier trace measured 2.7× on the same statistic; the 4.11–4.14× figures below are from a
+  later, better-conditioned pair of arms. The conclusion is the same either way.)
+- **Within each MME tid**, the markers are **serial: 1.03–1.04×**. (S=3072: global 4.14×,
+  within-tid 1.04×; S=4096: global 4.11×, within-tid 1.03×.) **MEASURED**
+- ⇒ the overlap is **between** tids, not within one, so **the MME global union IS a defensible
+  duration** — and the marker route **is a usable rate measurement**. What it measures is the
+  **achieved rate in a given recipe context**, not a hardware constant. **MEASURED**
+
+The **DMA** caveat (**14.5×**) stands unchanged. **MEASURED**
+
+### The correct per-queue seriality statistic
+
+If you want to know whether a queue's record is a serial execution record, **merge per node
+first**:
+
+```
+seriality  =  Σ_nodes | merge(node's events on this tid) |  ÷  | union(all events on this tid) |
+              1.0  =  a serial execution record
+```
+
+Measured: `hpu_op` **1.0067 / 1.0010**; kernel `DmaTranspose` **1.0294 / 1.0300**; TPC control
+**1.0000**; **MME 1.695 / 1.795 — the only non-serial channel.** **MEASURED**
+
+> **Marker-beat packing is NOT engine seriality.** The naive statistic (summed durations ÷ union)
+> measures how densely a node's marker *beats* pack inside its own window — a property of the
+> **recording**, not the engine. It produced a plausible-looking ~4.5× contrast that was entirely
+> an artefact, which is why it survived so long. Also note the converse trap: a **queue-occupancy
+> span is serial per queue too**, so passing a seriality test does not prove you are looking at
+> an execution window. **MEASURED**
+
+### The validity gate: never quote a rate from a starved arm
+
+Across five shapes, the achieved MME rate **tracks device busy**:
+
+| device busy | achieved rate |
+|---|---|
+| 97.5 % | 430.0 TFLOP/s |
+| 91.6 % | 427.6 |
+| 35.7 % | 396.0 |
+| 7.1 % | 332.3 |
+| 2.0 % | 159.0 |
+
+**MEASURED.** The collapse is **queue starvation**, not a hardware property. ⇒ **an arm whose
+queue was empty cannot produce a negative result — it produces INCONCLUSIVE.** Assert
+`pending ≥ 2` **and** `device_busy ≥ 80 %` in every timing arm, and self-test the assertion. This
+rule was earned: a naive reading of the lowest point would have scored a false "the hardware is
+slow" conclusion.
+
+### The union leaves a gap — decompose it by hole width before you call it communication
+
+`merged` is an occupancy, so it is always **less** than the step period, and the difference is the
+part of the step in which **no engine was executing**. The first inference a reader makes — "the gap
+is communication" — is the one to test, and testing it costs no device: merge the device intervals,
+take the complement, and histogram the holes **by width**.
+
+| hole width | what it is | scales with |
+|---|---|---|
+| **< 50 µs**, tens of thousands per step | inter-descriptor turnaround | **op count** — launch granularity, not communication |
+| **50 µs – 1 ms**, tens to a few hundred | host-side stalls between submissions | submission structure |
+| **> 1 ms**, a handful | dependency, host or collective stalls — the only bucket where "communication" can hide | — |
+
+**The alignment test is what decides the last row, and it needs a null.** A per-layer collective on
+the critical path shows **~one aligned hole per layer** (40+ per step), where "aligned" must mean
+aligned in **both start and width** across the ranks that take part. With ~20,000 holes per step a
+±50 µs start tolerance matches almost anything by chance, so an observed alignment rate means
+nothing without the rate obtained from holes drawn at the same density.
+
+**MEASURED [DSv4F]** — W0 decode arm, **rank 0**, 4 steps (`typhon_789`, the same arm {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`'s table
+comes from; `merged` reproduces that table's **66.1349 ms/step** exactly, which is the cross-check
+that the reduction is the same one):
+
+| | ms/step | runs/step |
+|---|---:|---:|
+| window (first → last device event) | 113.33 | — |
+| `merged` | 66.13 | — |
+| **holes, total** | **47.19** | 21,068 |
+| — under 50 µs | **19.80** | 20,982 |
+| — 50–200 µs | 5.82 | 47 |
+| — 200 µs – 1 ms | 11.98 | 34 |
+| — over 1 ms | 9.59 | 5 |
+
+So **~42 % of the gap is ~21,000 sub-50 µs holes per step** — a granularity cost that tracks op count
+— while the multi-millisecond part is **5 holes per step**, far too few to be one per layer. Rank
+alignment says the same from the other side: **0 of 153** wide holes were aligned across all four
+ranks (null 0.0 %), against a pairwise rate of **19.4 %** versus a **0.4 %** null. Partially aligned
+but never aligned on all four ⇒ **not a clean all-rank barrier**, and therefore not evidence of a
+per-layer collective.
+
+**Two bounds on those numbers, both real.** The window is **profiler-inflated** (113.33 ms/step
+against a ~88 ms/step wall, ≈1.29×), so the absolute widths are upper bounds — quote the
+**proportions** and the **run counts**, which the profiler does not inflate. And this gap is measured
+**inside the device-active window**, which is *not* the step period: {numref}`sec-the-two-term-relation`'s `a` is wall − `merged`
+and is a different, smaller quantity (~21.7 ms). Do not substitute one for the other.
+
+**And a capture with no NIC engine rows cannot see communication at all.** "No engine in flight"
+must never be read as "waiting on the network": it is the absence of an event, not the absence of
+work, and the gap is unattributable in such a capture in either direction.
+
+[`gap_histogram.py`](examples/01-basics/gap_histogram.py) does all of this from a trace you already
+have, CPU-only. Its `--selftest` proves the alignment test can see alignment when it is there
+(**12 of 12** injected aligned holes found; **0 of 149** in the noise-only control). That control
+earned its place: the first version of the test double-subtracted the start from the width and
+reported **0 % aligned on both populations** — a broken instrument reporting the answer we expected.
+
+---
+
+(sec-profiling-setup)=
+## Profiling setup
+
+**Device events require a host-profiler shim.** Without it, `synProfilerStart` fails *silently*
+and your trace contains only `cpu_op` / `privateuse1_runtime` events — **no `kernel`, no
+`hpu_op`** — which looks like "the device did nothing" rather than like an error.
+
+- The shim is loaded from the path in **`HABANA_PLUGINS_LIB_PATH`**.
+- Point it at the path the image actually ships (commonly
+  **`/opt/habanalabs/habana_plugins`**, also set in `/etc/profile.d/habanalabs.sh`).
+- **The failure mode is a stale path.** A path such as `/usr/lib/habanatools/habana_plugins`
+  that no longer exists makes the profiler start fail silently — you get a trace, it parses, and
+  it is missing every device event. **MEASURED** (this cost us real time).
+
+**Pre-flight every trace.** Before trusting any trace, run a ~20-line probe that does a known
+small matmul under the profiler and prints a histogram of event categories. If you do not see
+`kernel` and `hpu_op` in the histogram, the shim is wrong and nothing downstream is worth
+reading. See [`examples/01-basics/devprobe.py`](examples/01-basics/devprobe.py) — it is short
+enough to read in full.
+
+**One more trap, same family:** collecting **CPU** activity alongside HPU activity inflates the
+trace's host span by roughly 3× (measured: 23.3 → 1.67 ops outstanding at the host's end), which
+makes a device-bound arm look host-bound. **MEASURED**
+
+**But "profile HPU-only" is not the whole rule, and read literally it costs you the profile's
+usefulness.** Measured on two runs of the same program, same iterations:
+
+| activity | merged device union | TPC | MME | DMA |
+|---|---:|---:|---:|---:|
+| CPU + HPU | 0.593 ms | 0.102 | 0.152 | 0.381 |
+| HPU only | 0.598 ms | 0.101 | 0.153 | 0.385 |
+
+**Device durations are unaffected by CPU collection** — 0.8 % on the union, ≤1 % per engine. What CPU
+collection corrupts is the **host span and queue depth**, which is what the paragraph above measures.
+And HPU-only collection **drops every compile id**, because `Torch-Compiled Region` is a CPU-side
+dynamo annotation — so an HPU-only trace cannot be joined to the code that produced it at all
+(**0 region spans** in the HPU-only run above; **60** with CPU included).
+
+⇒ **Three cases, not one rule:**
+
+| question | activity | why |
+|---|---|---|
+| device **durations / unions** | either — they agree | measured in the table above |
+| **host span, queue depth, overlap** | **HPU-only** | CPU collection inflates these ~3× |
+| **attribution to code** | **CPU + HPU, always** | the compile id lives in a CPU annotation |
+
+**{doc}`08-profiling` is about the third row** — the identity chain from a trace event to a source line, the
+knobs that must be set *before* the run, and the traps that silently break the join. **Read it before
+taking a profile you intend to act on.**
 
 ---
 
@@ -482,27 +654,3 @@ which is a third identifier space. `stats()` returns a **list of pairs**, not a 
 > **counter is not a recipe id**. **The only object that knows a recipe's real identity is its
 > `recipe_handle`** — so if a join goes missing on a warm cache and works cold, this is why.
 > **source read** (a parallel port's bridge).
-
----
-
-(sec-what-this-chapter-does-not-establish-2)=
-## What this chapter does not establish
-
-| # | open | what would settle it |
-|---|---|---|
-| 1 | ~~**A key for region → recipe.**~~ **CLOSED on a patched bridge, OPEN on stock.** Two small edits make it a key join — verified on a three-block program **and on a 40-layer MoE** ({numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`). On a stock installation it is still a pairing that fails on a real model. | — **done** on the patched bridge. The stock path stays open, and is why the fallbacks remain in the tool. |
-| ~~1a~~ | ~~**The one-to-many case is untested on a real model.** {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`'s run was 1:1.~~ **CLOSED — RESOLVED 2026-10-24, and the 1:1 run was the unrepresentative one.** On a parallel port's DSv4.1-Flash at **bs = 1 / 2 / 3**: **70 / 70 / 63 compile ids**, of which **3 / 2 / 1 compile ids carried more than one recipe**, and **1 / 1 / 0 recipes were shared by more than one compile id**. So the mapping is **not 1:1**, it **varies with batch size**, and Qwen's 23-ids-to-23-recipes ({numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`) is a property of that run, not of the chain. **The tool handles both directions — but quote the shape of the mapping with every result**, because a 1:1 run cannot distinguish *handled* from *hidden*. | — **done.** What remains open is 1c (the chain on this model, from our own arm). |
-| 1b | **33 compile ids, 23 mapped** in {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed` — the other 10 launched no recipe the tool matched. | Per-compile-id inspection of those 10: the compile metric ({numref}`sec-two-more-keys-available-from-the-backend-metrics`) plus the dump set should say whether they compiled nothing, compiled to a recipe the dumper missed, or ran only eager work. |
-| 1c | **The chain has not been run on DeepSeek V4 Flash** — the port this manual is mostly about. Qwen proves the mechanism; it does not prove it on the model that matters here. | The same run shape as {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`, on DSv4, at a batch size where its 121 compile ids and 110 recipes actually diverge. |
-| 2 | **Whether the compile-time metric can carry the compile id.** `graph_compilation.recipe` carries the graph name and duration, not the compile id. | Read the metric per compile — reset and re-read around a single region — and check whether a compile id is derivable; or ask the vendor. |
-| 3 | **`recipeId` == `recipe_debug_id` in general.** Established for this build and one run (three recipes, all matching). | A run where the two disagree, or the header documented. |
-| 4 | **Attribution of eager-placed nodes.** A node placed `eager` runs outside every recipe and emits no `LaunchRecipe` ({numref}`sec-the-objects-and-the-one-word-that-matters`), so it has a device event and no recipe. | Count them explicitly and report the residual rather than folding it into a recipe. |
-| 5 | **The cost of `TORCH_TRACE` in wall time** (as opposed to the ~450 MB/arm of disk). | A timed A/B with and without it on the same arm. |
-
----
-
-**Tagging convention** as throughout: **MEASURED** / **ASSUMED** / **INFERRED** / **UNKNOWN**, see
-`README.md`. The figures in this chapter are from one 4-AIP Gaudi 2 container, torch 2.13.0 /
-Habana 1.24.2, driver 1.24.2 — and the export bug in {numref}`sec-an-export-bug-on-this-build-and-a-second-one-that-we-suspect` is **version-specific** (reported
-upstream as `HabanaAI/gaudi-pytorch-bridge` issue 23); check it before assuming the workaround is
-still needed. {numref}`sec-an-export-bug-on-this-build-and-a-second-one-that-we-suspect` also records a **retracted** claim, deliberately kept visible.
