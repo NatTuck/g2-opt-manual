@@ -1,4 +1,10 @@
-"""The chapter map for the manual refactor.
+"""The chapter map for the manual refactor (HISTORICAL: the reorg has been run).
+
+This maps each PRE-REORG `##` section to its owner in the 6+6 structure. It is
+the record of the move; tools/reorg.py consumed it once and the old files are
+gone. Kept because it is the only place that records where each old section went.
+
+The chapter map for the manual refactor.
 
 This is the single source of truth for the 6+6 reorganisation: every top-level
 section (a `##` heading, with its `###` subsections) has exactly one owner.

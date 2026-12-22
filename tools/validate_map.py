@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Validate that tools/chapter_map.py assigns every section exactly one owner.
+"""HISTORICAL — validates the map against the PRE-REORG 10-chapter files.
+
+The reorg (tools/reorg.py) has been run and the old files are gone, so this
+script now reports every map entry as "stale". It is kept for the record: the
+map itself (tools/chapter_map.py) is still the authoritative record of which
+old section went to which new chapter.
+
+Validate that tools/chapter_map.py assigns every section exactly one owner.
 
 Walks the current 0*.md files, finds every `##` heading (with its optional
 `(sec-...)=` label), and checks it appears in the map. Reports:
