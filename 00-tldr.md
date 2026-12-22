@@ -113,7 +113,7 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
   placed `eager` and splits the run. Ops in the **`custom_op` namespace short-circuit** the validator
   and cluster regardless; to co-schedule a hand-written TPC kernel, register it in the *existing*
   `custom_op` library, keep its body edge-free to the other branches, duration-match, and **verify
-  placement** (`PRE_PARTITIONER` pass + trace) — never infer from the namespace. → *{numref}`sec-customness-is-not-the-discriminator-and-this-trap-is-worth-a`–2.4*
+  placement** (`PRE_PARTITIONER` pass + trace) — never infer from the namespace. → *{numref}`sec-customness-is-not-the-discriminator-and-this-trap-is-worth-a`, {numref}`sec-recipe-boundaries-are-placement-not-op-identity`*
 - **Two HPU streams buy exactly zero overlap** — measured device-bound. Do not design around streams.
   → *{numref}`sec-what-this-chapter-does-not-establish`, {numref}`sec-the-dead-end-register`*
 - **MME ∥ TPC overlaps well; TPC ∥ DMA barely at all** — a shared-bottleneck effect, not dispatch order.
@@ -151,7 +151,7 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
 
 ---
 
-## Writing a TPC kernel → *{doc}`02-tpc` (the model), {doc}`02-tpc` (the workflow)*
+## Writing a TPC kernel → *{doc}`02-tpc`*
 
 - **The cost currency is the VLIW bundle, not the instruction** — the device retires ~one bundle per
   cycle (~0.556 ns at 1.8 GHz); one vector slot per bundle, so the floor is the vector-op count. Count
