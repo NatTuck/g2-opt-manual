@@ -372,6 +372,9 @@ partitioner runs** (`optimize_pre_placement` → `optimize_pre_partitioner` → 
 pass that changes placement changes the recipe count, and a pass that runs after the partitioner
 cannot.
 
+**Source reads:** the file:line and snippet behind each claim in this section —
+{numref}`Evidence %s <ev-backend-source-reads>`.
+
 ---
 
 (sec-why-a-new-shape-or-a-new-int-is-a-new-program-and-where-that)=
