@@ -14,7 +14,7 @@ The three programs that produced chapter 8's measurements. Unlike most examples 
 
 1. **`recipe_chain_demo.py`** — the identity knobs are the point. `TORCH_TRACE` and
    `DUMP_POST_GRAPHS` are read early and cannot be set after the fact; a run without them produces a
-   trace you can time but cannot attribute (chapter 5 §5.1).
+   trace you can time but cannot attribute (chapter 8 §8.3).
 2. **`attribute_chain.py`** — the chain, with its three verdicts spelled out in the output:
    `key join, 1:1 verified`, `ORDER-BASED …`, or `AMBIGUOUS — no pairing available`. It **refuses**
    on a real model, because the region→recipe leg is a pairing that only holds when the launch and

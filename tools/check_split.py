@@ -27,10 +27,19 @@ import chapter_map as cm
 
 TAGS = ["MEASURED", "source read", "ASSUMED", "INFERRED", "UNKNOWN"]
 TAG_RE = re.compile(r"\*\*(MEASURED|source read|ASSUMED|INFERRED|UNKNOWN)\b")
+# A number with a unit — the signal that a paragraph carries a measurement.
+NUM_RE = re.compile(
+    r"\d[\d,]*\.?\d*\s*(%|ms|µs|us|ns|GB/s|MB/s|TB/s|TFLOP|GB|MB|MiB|GiB|KB|KiB|×)"
+    r"|\d+(\.\d+)?\s*×"
+)
 
 # The post-reorg commit: the state the split starts from. The claim-lost check
 # compares the current main+evidence against this, so it measures the *split*
 # and not the reorg (which was verified lossless separately).
+#
+# NOTE: this ref must be reachable in the clone — CI uses `fetch-depth: 0`.
+# In a shallow clone the check would silently skip every paragraph; it raises
+# instead (see _require_ref).
 POST_REORG_REF = "8301d0b"
 OLD_FILES = [
     "01-basics.md", "02-regions.md", "03-porting.md", "04-execution-model.md",
@@ -41,6 +50,24 @@ OLD_FILES = [
 
 def read(path):
     return open(path).read()
+
+
+def _require_ref():
+    """Fail loudly if POST_REORG_REF is unreachable (e.g. a shallow clone).
+
+    Without this, the claim-lost check would silently skip every paragraph and
+    report OK — a green check that checked nothing.
+    """
+    try:
+        subprocess.check_output(
+            ["git", "rev-parse", "--verify", f"{POST_REORG_REF}^{{commit}}"],
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        raise SystemExit(
+            f"check_split: cannot resolve {POST_REORG_REF}. The clone is shallow — "
+            f"fetch full history (CI: actions/checkout with fetch-depth: 0)."
+        )
 
 
 def labels_in(text):
@@ -131,6 +158,16 @@ def check_no_claim_lost():
     Matching is on a normalised prefix (the first 80 characters), so a prose
     edit later in the paragraph — a ref rewritten to a {doc} link, say — does
     not read as a lost claim. A paragraph that was actually dropped fails.
+
+    A paragraph is checked if it carries a bold basis tag OR a number with a
+    unit (the untagged-measurement case — main chapters carry no bold tags, so
+    a tag-only rule would check almost nothing).
+
+    For a *tagged* paragraph the whole prefix must survive (it is the claim).
+    For an *untagged numeric* paragraph the test is token-based: every number
+    it carried must still appear somewhere in main+evidence, so a reworded
+    paragraph passes as long as its figures survive — but a deleted figure
+    fails.
     """
     problems = []
     new_text = ""
@@ -149,13 +186,23 @@ def check_no_claim_lost():
             except subprocess.CalledProcessError:
                 continue
             for para in paragraphs(old_text):
-                if not TAG_RE.search(para):
-                    continue
-                key = norm(para)[:80]
-                if key not in new_norm:
-                    problems.append(
-                        f"CLAIM LOST from {p}: {norm(para)[:120]}"
-                    )
+                if TAG_RE.search(para):
+                    key = norm(para)[:80]
+                    if key not in new_norm:
+                        problems.append(
+                            f"CLAIM LOST from {p}: {norm(para)[:120]}"
+                        )
+                elif NUM_RE.search(para):
+                    # token test: every number-with-unit must survive somewhere
+                    toks = [m.group(0) for m in NUM_RE.finditer(para)]
+                    flat_new = re.sub(r"\s+", " ", new_text)
+                    gone = [t for t in toks
+                            if re.sub(r"\s+", " ", t) not in flat_new]
+                    if gone:
+                        problems.append(
+                            f"NUMBER LOST from {p}: {gone[:5]} in "
+                            f"{norm(para)[:100]}"
+                        )
     return problems
 
 
@@ -185,6 +232,7 @@ def check_pointers_resolve():
 
 
 def main():
+    _require_ref()
     checks = [
         ("no evidence in main", check_no_evidence_in_main),
         ("evidence referenced", check_evidence_referenced),

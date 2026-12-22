@@ -235,14 +235,14 @@ Set `DUMP_POST_GRAPHS=<dir>` and the GC writes **one JSON per compiled graph** i
 | `guid`, `type` | all nodes | op identity (e.g. `gemm`/`GEMM`, `memcpy_dma`/`DmaMemcpy`) |
 | `exec_order_idx` | all nodes | position in the execution order |
 | `bundle_index` | many nodes | which bundle/slice group the node belongs to |
-| `origin_nodes` | all nodes | the IR node ids this physical task came from. **Present and non-empty on the staging nodes censused, but not always resolvable** — treat it as a hint, never as a naming instrument (trap 4) |
+| `origin_nodes` | all nodes | the IR node ids this physical task came from. **Present and non-empty in all 118 staging nodes censused, but not always resolvable** — treat it as a hint, never as a naming instrument (trap 4) |
 | `is_logical` | all nodes | `true` for wrappers only — **all `engine=None`** |
 | `input_tensors` / `output_tensors` | all nodes | tensor ids into the graph's own `tensors` list, which carries `max_shape`/`min_shape`/`dtype` |
 | `mme_node_strategy` | MME | the geometry string (`Name=`, `Width=`, `Height=`, `Pattern=`, `BatchConcurrency=`, …) |
 | `mme_expected_compute_cycles`, `unsliced_expected_compute_cycles`, `unsliced_expected_compute_utilization`, `rollups` | MME | the MME cost model |
 | `dma_expected_duration` | DMA | the DMA cost model, µs (**a lower bound — see below**) |
-| `tpc_working_engines` | all TPC | **the number of TPCs that ROI runs on** — an array with **one entry per ROI** (`[24]`, `[24,24,24]`), not a list of TPC ids. It is present on every TPC node in the census behind {numref}`sec-the-cost-models-and-their-error-signs` and equals the trace's `tid` count in every dumped shape so far. *(The TPC *cycle* fields `tpc_tpc_cycles` / `tpc_asic_cycles` / `tpc_asic_time` are **not obtainable** — {numref}`sec-the-cost-models-and-their-error-signs`.)* |
-| `num_of_ROIs` | all nodes | how many **passes** the node's index space is cut into — one `tpc_working_engines` entry per ROI. It is the **wave counter**: greater than 1 for stock kernels, 1 for our custom nodes even at 128 MB. **The ROIs execute serially.** |
+| `tpc_working_engines` | all TPC | **the number of TPCs that ROI runs on** — an array with **one entry per ROI** (`[24]`, `[24,24,24]`), not a list of TPC ids. It is present on every TPC node in the census behind {numref}`sec-the-cost-models-and-their-error-signs` (**766 of 766** nodes) and equals the trace's `tid` count in **14 of 14** dumped shapes. *(The TPC *cycle* fields `tpc_tpc_cycles` / `tpc_asic_cycles` / `tpc_asic_time` are **not obtainable** — {numref}`sec-the-cost-models-and-their-error-signs`.)* |
+| `num_of_ROIs` | all nodes | how many **passes** the node's index space is cut into — one `tpc_working_engines` entry per ROI. It is the **wave counter**: greater than 1 for stock kernels (stock `relu_fwd_bf16` = 3; an archived `relu_fwd_f32` on 128 MB = 8), 1 for our custom nodes even at 128 MB. **The ROIs execute serially.** |
 | `blocking_nodes` | all nodes | the compiler's own statement of which nodes this one waits on — **`[]` means independent**, and it is the field to read before claiming two nodes can co-schedule. It is also the observable for a **user-imposed** order: `synNodeSetUserProgrammability` makes the GC emit them ({numref}`sec-the-objects-and-the-one-word-that-matters`). |
 
 **Three things the dump gives you that a trace cannot:**
@@ -553,7 +553,7 @@ to the same totals:
   the 6 routed experts; there is no token dimension**, so **BS = 2 does not double the tile.** And the
   prepared op is **top-6 only** (its contract requires `ids.size(1) == 6`), so an `experts 12`
   variation is **invalid**, not merely slow. *(Only the `n256` variant has `slots = tokens × experts`
-  and would scale with batch — and that variant is currently unrunnable in the harness, {numref}`sec-what-this-chapter-does-not-establish-4`.)*
+  and would scale with batch — and that variant is currently unrunnable in the harness, {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-4>`.)*
 
 **Measurements and source read:** the checkpoint safetensors headers plus the op's own output formula,
 and the stale in-code fastpath guard — {numref}`Evidence %s <ev-fp8-dequant-tile>`.

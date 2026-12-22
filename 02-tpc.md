@@ -154,7 +154,7 @@ This is the chapter's most actionable lesson, so it gets the most evidence.
 ### The device retires one bundle per cycle
 
 `hl-smi` reports `clocks.limit.tpc = 1800 MHz` — and **no** `clocks.current.tpc` key exists at all, so
-the instantaneous TPC clock is not observable on this stack ({numref}`sec-what-this-chapter-leaves-unknown-2`). At 1.8 GHz one cycle is
+the instantaneous TPC clock is not observable on this stack ({numref}`Evidence %s <sec-what-this-chapter-leaves-unknown-2>`). At 1.8 GHz one cycle is
 **0.5556 ns**, and the model
 
 ```
@@ -593,10 +593,10 @@ An operand-aware gate therefore checks **five** things, not one: **(a)** per-mne
 
 **And for builds, compare `.text`, never `.o` md5** ({numref}`sec-safety-and-two-traps`).
 
-*(This chapter has no `examples/04-execution-model/`: the three steps above are the whole instrument,
-and they run against any TPC kernel you already have.)*
+*(The three steps above are the whole instrument, and they run against any TPC kernel you already
+have — the chapter's own examples are in [`examples/02-tpc/`](examples/02-tpc/README.md).)*
 
-> ⚠ **The instrument does not exist for the TPC clock.** `hl-smi` exposes **no** TPC engine/cycle/clock counter of any name — its clock keys are `clocks.current.soc`, `clocks.max.soc`, `clocks.limit.soc` and `clocks.limit.tpc`, and `hl-smi -Q tpc_tpc_cycles` and `-Q clocks.current.tpc` both return *"Invalid --query-aip parameter"*. See {numref}`sec-what-this-chapter-leaves-unknown-2`.
+> ⚠ **The instrument does not exist for the TPC clock.** `hl-smi` exposes **no** TPC engine/cycle/clock counter of any name — its clock keys are `clocks.current.soc`, `clocks.max.soc`, `clocks.limit.soc` and `clocks.limit.tpc`, and `hl-smi -Q tpc_tpc_cycles` and `-Q clocks.current.tpc` both return *"Invalid --query-aip parameter"*. See {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown-2>`.
 
 > ⚠ **And a hand-built C-API graph cannot be device-traced at all.** `synProfilerQueryRequiredMemory` and `synProfilerStart` return **`synUnsupported(18)`** for `synTraceDevice`, `synTraceAll` *and* `synTraceHost` — so the device trace is reachable only through the torch plugin path, and any C-API-only question needing execution windows is unanswerable by that route. Recorded so the next person does not re-try it.
 
@@ -1144,7 +1144,7 @@ the example's `TORCH_LIBRARY(custom_op, m)` line is where the namespace is chose
 assertions on the same inputs, and the cheap way to find one is to write the negative control first. So: same
 tree, one constant changed — `v_mov_s((SCALAR)1.0)` → `(SCALAR)2.0` at `add1_fwd_f32_gaudi2.c:50`, rebuild. All four bit-exact arms come back `equal=False`, the dtype arm still passes, and the gate exits **1**.
 
-The dtype arm still passes because a wrong constant has nothing to do with dtype validation. A gate with only that arm would be decoration; this one separates the two failure classes. It still cannot tell you the kernel ran **once** (use {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`'s trace) or that no partial block wrote past the tensor's end ({numref}`sec-what-this-chapter-leaves-unknown-4` item 3).
+The dtype arm still passes because a wrong constant has nothing to do with dtype validation. A gate with only that arm would be decoration; this one separates the two failure classes. It still cannot tell you the kernel ran **once** (use {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`'s trace) or that no partial block wrote past the tensor's end ({numref}`Evidence %s <sec-what-this-chapter-leaves-unknown-4>` item 3).
 
 **Measurements:** the gate's output, the `+2.0` negative control's output and the two environment facts — {numref}`Evidence %s <ev-gate>`.
 
@@ -1189,7 +1189,7 @@ MMIO pair. `ld_g`/`st_g` is a global access through a tensor descriptor; `ld_l`/
 
 ---
 
-## What to carry forward
+## What to carry forward — the kernel workflow
 
 1. **Two artifacts, built in order, and neither checks the other.** The device ELF is compiled by
    `tpc-clang`; the host glue library embeds its **bytes** with `objcopy -I binary` and exports

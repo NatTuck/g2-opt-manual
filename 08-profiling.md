@@ -276,8 +276,8 @@ os.environ["PT_HPU_RECIPE_CACHE_CONFIG"] = f"{cache_dir},false,8192,false"   # c
 ```
 
 - **`TORCH_TRACE` is the one people omit**, and its absence is the difference between the two rows in
-  {numref}`sec-the-failure-measured`. It costs **disk, not time**, so it is a
-  data-management decision as well as a profiling one.
+  {numref}`sec-the-failure-measured`. It costs **disk, not time**: ~450 MB per arm measured (5.89 GB
+  across 13 arms), so it is a data-management decision as well as a profiling one.
 - **A cold recipe cache is a precondition, not a nicety.** A recipe deserialised from the cache is
   never re-dumped, so a warm cache gives an **empty dump** that reads as "nothing compiled".
 - **`mkdir -p` the dump directory.** If it does not exist the compiler treats the path as a **file**
@@ -539,4 +539,4 @@ Habana 1.24.2, driver 1.24.2 — and the export bug in {numref}`sec-an-export-bu
 upstream as `HabanaAI/gaudi-pytorch-bridge` issue 23); check it before assuming the workaround is
 still needed. {numref}`sec-an-export-bug-on-this-build-and-a-second-one-that-we-suspect` also records a **retracted** claim, deliberately kept visible.
 
-**What this chapter does not establish:** {numref}`sec-what-this-chapter-does-not-establish-2`.
+**What this chapter does not establish:** {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-2>`.

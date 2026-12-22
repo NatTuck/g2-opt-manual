@@ -112,7 +112,7 @@ see if the scheduler were only hiding a fixed slice.
 >   `hpu_op` DMA events, so the channel scope above does not touch it). **A sentence of history, because
 >   it is the reason this arm had to be re-run:** the E5 audit's two-stream arm (`07_streams_indep`)
 >   was a **0/40-ops-in-flight null test** (host-bound, 10.9 % busy), which is what left the audit's
->   cases (d)/(e) open. **That null is not the arm {numref}`sec-what-this-chapter-does-not-establish` quotes, though** — {numref}`sec-what-this-chapter-does-not-establish`'s arm is
+>   cases (d)/(e) open. **That null is not the arm {numref}`Evidence %s <sec-what-this-chapter-does-not-establish>` quotes, though** — {numref}`Evidence %s <sec-what-this-chapter-does-not-establish>`'s arm is
 >   **`t1_02_streams_tpc_mme`** (36 ops/step, **119.1 ops outstanding, 97.8 % busy, both queues
 >   provably loaded**), which was **device-bound** all along. **This one is a real negative — on a
 >   third, independently device-bound stream arm.**
@@ -121,7 +121,7 @@ see if the scheduler were only hiding a fixed slice.
 >   `ov`(TPC,MME) = **1.000 both ways**, `ov`(TPC,DMAh) = **0.978 both**. The extra TPC op in the
 >   double-buffered arm adds its full 0.185 ms to the union — same engine, so additive, exactly as
 >   {numref}`sec-the-max-rule-and-the-precondition-that-makes-it-true`'s rule predicts — and changes nothing else. **This is the first artifact anyone has produced
->   on this question**; {numref}`sec-what-this-chapter-does-not-establish` previously had none.
+>   on this question**; {numref}`Evidence %s <sec-what-this-chapter-does-not-establish>` previously had none.
 > * **Emission order: no effect.** Transpose emitted first vs TPC-first: CROSS **0.3831 vs 0.3826**.
 >   The scheduler is not order-sensitive here, consistent with the archived finding that the scheduler
 >   knobs are inert.
@@ -338,7 +338,7 @@ and memory cost. **So "we merged" is not one result: say which kind of merging y
 coalescing change as a win.** **INFERRED** — this follows from {numref}`sec-the-objects-and-the-one-word-that-matters`'s submission argument and is not
 itself a measurement; we have not run the two kinds against each other. *(An outside port reports the
 same asymmetry — horizontal batching ahead, vertical fusion behind — with no figure of theirs quoted
-here; {numref}`sec-the-unknown-register` item 23 names the source and its evidence problem.)*
+here; {numref}`Evidence %s <sec-the-unknown-register>` item 23 names the source and its evidence problem.)*
 
 **The worked instance, and it is a negative result.** A layer-coalescing change took **43 per-layer
 modules down to 11 stacks** — a ~4× reduction in modules — and **every operational count was
@@ -463,7 +463,7 @@ the DMA window 2.64×, {numref}`sec-the-co-residency-effect-the-most-useful-work
   size; the sweep gives a fixed component plus a per-byte component ({numref}`sec-the-co-residency-effect-the-most-useful-worked-example-in-th`). **MEASURED.**
 * **Not characterised:** how the scheduler shares time when the cross-engine groups are *unequal*;
   and **more than two engines in one recipe**. **UNKNOWN.** *(The second clause is **SUPERSEDED
-  2026-10-12**: three engines in one recipe **are** now measured — see the closure of {numref}`sec-what-this-chapter-does-not-establish` item 4.
+  2026-10-12**: three engines in one recipe **are** now measured — see the closure of {numref}`Evidence %s <sec-what-this-chapter-does-not-establish>` item 4.
   The *unequal-groups* clause stands.)*
 * **`MAX` is not bounded by anything other than the longer group** — the answer to "is it bounded by
   something else" is **no**, in general. **MEASURED** (for the pairs tested).
@@ -562,7 +562,7 @@ with TPC:  W ≈ 96.0 + 2.164·M        (~96 µs fixed offset; a 2.16× per-byte
 >
 > *(Source: `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` {numref}`sec-the-cost-currency-is-the-bundle-not-the-instruction`.
 > The ratio curve that replaces the linear law as the usable form is in the
-> closure of {numref}`sec-what-this-chapter-does-not-establish` item 5.)*
+> closure of {numref}`Evidence %s <sec-what-this-chapter-does-not-establish>` item 5.)*
 
 > **The pre-committed falsifier fired.** The author had committed in advance to *"if the no-TPC arms
 > give `W/M` in [1.05, 1.25], then my 'union exceeds the modelled work' finding is specific to
@@ -602,7 +602,7 @@ identifiable only at 0 and 4 TPC ops. The question *"does the rate penalty scale
 > **plateau at 3.86–4.01 for ratio ≳ 3.2**. The two arms that bracket the model's
 > own operating ratio are `rat_t1_n4_m3072` (r 1.51, p 2.28) and `rat_t1_n2_m4096` (r 1.77, p 2.23).
 > **The full curve, and what it is for — the ceiling on `p` for the engine's disputed intersection —
-> are in {numref}`sec-what-this-chapter-does-not-establish` item 5 and in {doc}`/10-porting` {numref}`sec-what-is-not-established-about-decode`.** *(Source:
+> are in {numref}`Evidence %s <sec-what-this-chapter-does-not-establish>` item 5 and in {doc}`/10-porting` {numref}`sec-what-is-not-established-about-decode`.** *(Source:
 > `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` {numref}`sec-vector-registers-and-dtype-rules`.)*
 
 ---
@@ -735,7 +735,7 @@ is a **design flaw, not a null result** — and it must be reported as a design 
 an arm pre-committed to *"if the rate penalty scales with load, X"* held the load fixed at every point,
 so the question was never measured ({numref}`sec-the-co-residency-effect-the-most-useful-worked-example-in-th`). **Say so explicitly**; do not quietly report the arm as
 having "passed". *(The question itself was subsequently measured, by the 2-D sweep this rule implies —
-see {numref}`sec-the-co-residency-effect-the-most-useful-worked-example-in-th`'s 2026-10-12 update and {numref}`sec-what-this-chapter-does-not-establish` item 5. The rule stands: it is about the **arm**, not about
+see {numref}`sec-the-co-residency-effect-the-most-useful-worked-example-in-th`'s 2026-10-12 update and {numref}`Evidence %s <sec-what-this-chapter-does-not-establish>` item 5. The rule stands: it is about the **arm**, not about
 the answer.)*
 
 ---

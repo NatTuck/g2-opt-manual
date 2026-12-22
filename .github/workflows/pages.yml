@@ -21,6 +21,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # check_split.py compares against a commit, so it needs history.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -31,6 +34,9 @@ jobs:
 
       - name: Install Sphinx and MyST
         run: pip install -r requirements.txt
+
+      - name: Check the main/evidence split
+        run: python3 tools/check_split.py
 
       - name: Build the manual (warnings are errors)
         run: sphinx-build -b html -W --keep-going . _build/html

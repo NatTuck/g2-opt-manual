@@ -26,7 +26,7 @@ paragraphs **above**, not the blockquote in between them.)*
 
 **INFERRED** — this follows directly from the guard-set mechanism above. *(We have not, in this
 chapter's sources, isolated a single integer and counted the graphs it produces; that is recorded
-in {numref}`sec-what-this-chapter-leaves-unknown`.)*
+in {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>`.)*
 
 **INFERRED** from {numref}`sec-there-are-no-dynamic-shapes`–{numref}`sec-integers-are-specialized-exactly-like-shapes`. *(The 43-layer figure is this manual's reference workload, not a
 general law.)*

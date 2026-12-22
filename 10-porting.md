@@ -37,7 +37,7 @@ order is how you end up optimising a term that is not the largest one.
 | 4 | **Get the quantization formats right at load time.** | Format bugs are silent, and one class of them is unrecoverable. | {numref}`sec-quantization-formats-and-their-hazards` |
 | 5 | **Get the graph structure right: few regions, no dataflow-edge surprises, watch the specialization count.** | Graph breaks and specialization both cost, and they are hard to retrofit. | {numref}`sec-specialization-and-graph-count-what-it-means-for-a-deep-mode` |
 | 6 | **Only then price optimisations, in `merged` (device occupancy).** | Summed kernel time is not the quantity that moves the wall. | {numref}`sec-what-actually-bounds-a-decode-step` |
-| 7 | **Keep a dead-end register** so nobody re-walks a closed path. | {numref}`sec-the-dead-end-register` — ours is 15 entries long. | {numref}`sec-the-dead-end-register` |
+| 7 | **Keep a dead-end register** so nobody re-walks a closed path. | {numref}`Evidence %s <sec-the-dead-end-register>` — ours is 15 entries long. | {numref}`Evidence %s <sec-the-dead-end-register>` |
 
 (sec-the-method-replace-spans-not-kernels)=
 ### The method: replace SPANS, not kernels
@@ -671,7 +671,7 @@ expression and a **treatment** that spells the rewrite, in one process with a co
 that the staging pass is a property of the **shipped expression** and does not exist when the slab is
 a declared tensor operand read and written through its base address. **The rewrite's floor stands, and
 the span is worth rewriting.** Two bounds: it measures that the staging pass disappears — **not what
-the replacement costs** (its per-launch term is still unmeasured, {numref}`sec-the-unknown-register` item 22) — and it does not
+the replacement costs** (its per-launch term is still unmeasured, {numref}`Evidence %s <sec-the-unknown-register>` item 22) — and it does not
 repair the shipped pass's byte denominator. And the rule the gate's earlier attempt earned: **a
 control that cannot fail in the way the treatment is supposed to fail cannot license the treatment's
 result.**
@@ -751,7 +751,8 @@ a lucky sample, not a design. **Do not use it.**
 
 **The porting rule.** *Do not hide a mutation from the functionaliser.* Prefer a **view-level ATen
 in-place write** — the compiler has a cheap path for it. Treat a custom op that declares `Tensor(a!)`
-on a **large shared buffer** as a hazard and price it before adopting it.
+on a **large shared buffer** as a hazard and price it before adopting it: at this geometry it is
+23.25 GB of peak per call, not 262 KB.
 
 **Measurements:** the peak-allocation table, the CPU and HPU graph text, what the dump's own
 accounting can and cannot say, the three refuted explanations, the escape hatch's control, and the
@@ -812,10 +813,10 @@ scope — {numref}`Evidence %s <ev-in-place-write>`. **What this section does no
 **E. Only then optimise, and price in `merged`.**
 17. Report **`merged`** (device occupancy), not summed kernel time.
 18. Quote the wall relation **with its run set and its caveats** ({numref}`sec-the-caveats-and-they-are-the-point-of-this-section`).
-19. Check the dead-end register ({numref}`sec-the-dead-end-register`) before starting anything on the list.
+19. Check the dead-end register ({numref}`Evidence %s <sec-the-dead-end-register>`) before starting anything on the list.
 20. For a fused-expert idea, **first check whether the op reads the routed experts or all local
-    experts** — the read-set ratio is large; against {numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s
-    materialised path, routed-only and all-local are very different multiples.
+    experts** — the read-set ratio is **10.7×** (6 of 64 vs all 64); against {numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s
+    materialised path, routed-only is **12.9×** and all-local collapses to **1.21×**.
 21. **When you fix a defect, sweep every place that *prescribes* the pattern you changed** — the
     loader, the tests, your own notes, and the docs. Each of the three defects we found was found by
     reading **a different file from the one that was wrong**, and one of them was a document telling a

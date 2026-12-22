@@ -111,7 +111,7 @@ that scaffolding while choosing the span.
 
 **What this example does not yet have:** the rewrite. The floor is declared, the measured value is
 attributed, and the gap is quantified — but no rewrite has been attempted and no harness exists for
-this span. {numref}`sec-what-this-chapter-does-not-establish-3` records that as the open item.
+this span. {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-3>` records that as the open item.
 
 ---
 
@@ -791,8 +791,8 @@ than from another full run.
 
 **The harness that measures itself.** The fastest harness is not the goal — a *faithful* one is. The
 manual's own dead-end register has the canonical case: a component benchmark silently destroyed by
-`torch.stack([a, a])` — the same tensor twice, far slower than two distinct tensors — and the number
-was believed ({numref}`sec-the-dead-end-register` dead end 10). Every harness should be assumed to be measuring itself until
+`torch.stack([a, a])` — the same tensor twice, **75× slower** than two distinct tensors — and the number
+was believed ({numref}`Evidence %s <sec-the-dead-end-register>` dead end 10). Every harness should be assumed to be measuring itself until
 the proxy check says otherwise.
 
 **Reimplementing the span.** Write the harness so it calls the model's own function. A reimplemented

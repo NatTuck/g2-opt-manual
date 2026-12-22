@@ -471,7 +471,7 @@ instrument:
 The driver's total is **928 MiB** larger than Synapse's (firmware and driver reservation, which Synapse
 never sees and you can never allocate). Synapse's is **481 MiB** larger than torch's (the program
 windows, carved out at device acquire). The **768 MiB** is a *usage* figure, not a fourth total — it is
-the idle baseline this manual already publishes ({numref}`sec-memory`, `01-basics.md:394`: *"an idle
+the idle baseline this manual already publishes ({numref}`sec-memory`, `01-hardware.md:164`: *"an idle
 baseline of ~768 MiB. **MEASURED**"*) — and it is **not** something to subtract on top of the 481 MiB.
 
 The window figures come from the runtime itself, printed once at device acquire with
@@ -786,7 +786,7 @@ whose source is another chapter are cross-references, not restatements.
 | `PT_HPU_RECIPE_CACHE_CONFIG` fields `path, delete_on_init, max_size_MB, allow_NFS`; default `",false,1024,false"` — an empty path, so the disk cache is **off** until you name a directory | source read — `bridge_config.py:71-86` (the four fields); `scripts/env_flags.yaml:96-97` (the default; `1024` at `:114` is a doc-comment example, not the default) |
 | card HBM 98304 MiB (driver) / 97376 MiB = 95.09 GiB (Synapse) / 96895.2 MiB = 94.62 GiB (torch) / 768 MiB used at idle | MEASURED — notes §2b, re-run for this chapter with `hl-smi` and `torch.hpu.mem_get_info()` on 2026-11-13 |
 | `torch.hpu.mem_get_info()` returns **bytes** (101601996800 = 96895.2 MiB) | MEASURED — re-run for this chapter |
-| idle baseline ~768 MiB | MEASURED — `01-basics.md:394` |
+| idle baseline ~768 MiB | MEASURED — `01-hardware.md:164` |
 | global window 192 MiB = 3 × 64; arc window 127.5 MiB (`0x7F80000`); ~161 MiB remainder; ~481 MiB total | MEASURED — notes §2b |
 | chunk sizes `0x1F8000`, `0x300000`; **64** chunks, **global window only** | MEASURED + INFERRED — notes §2, §2a |
 | 64 × `0x1F8000` = `0x7E00000` = 126 MiB against `0x7F80000`; 1.5 MiB never handed out | MEASURED arithmetic — notes §2a |
@@ -800,7 +800,7 @@ whose source is another chapter are cross-references, not restatements.
 | 103.6 ms first call (size-independent at 1 K and 1 M elements); ~0.5–0.7 ms steady state | MEASURED — notes §5 |
 | ~50 ms dynamo + ~52 ms bridge ≈ 100 ms per new recipe; ~28 hours for a million | MEASURED — notes §2c |
 | eager 29 ms vs compiled 0.356 ms = **81×** | MEASURED — {numref}`sec-the-gate-must-run-the-region-the-engine-runs` |
-| one eager `y.copy_(x)` → 768 TPC kernel events, zero DMA events | MEASURED — `02-regions.md:1198` |
+| one eager `y.copy_(x)` → 768 TPC kernel events, zero DMA events | MEASURED — {numref}`sec-recipe-boundaries-are-placement-not-op-identity` |
 | eager mode still compiles each op: `synGraphCompile` is unconditional; `eager_mode_` only picks `synGraphCreateEager` and the recipe name | source read — `backend/synapse_helpers/graph.cpp:140-146,643,646,685` |
 | `HABANA_PGM_LRU_MAX` 100 000 eager / 30 000 lazy | source read — notes §1 (bridge) |
 | host threshold: gcfg default 0 disables the check; the bridge substitutes 90 at the first dynamic bucket | source read — `scripts/env_flags.yaml:428-430`, `misc_utils.cpp:32-34`, `hpu_recipe_cache.h:130` |

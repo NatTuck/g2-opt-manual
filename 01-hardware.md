@@ -476,7 +476,7 @@ you can trust ({numref}`sec-there-is-no-fourth-level-no-wave-no-warp-no-occupanc
 **Be precise about which kind of unknown this is — and note that it is now the field, not the clock.**
 `tpc_tpc_cycles` is **gated** (above) and cannot be read out of a dump on this compiler, so the *cycle
 count* is unobtainable; the *clock that would convert it* is known ({numref}`sec-the-cost-models-and-their-error-signs`'s closure note). The
-distinction {numref}`sec-what-this-chapter-leaves-unknown` records still applies to the field: a route that could not be completed is
+distinction {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>` records still applies to the field: a route that could not be completed is
 *"not checked"*, **not** *"checked and absent"*. *What would settle the field:* a compiler whose
 kernel-cost gate is satisfiable, i.e. one whose `tpc-clang` accepts the `--kernel-cost` flag the gate
 names.
@@ -1113,7 +1113,7 @@ per core), which is the room SRAM had to win in at this configuration.
 separate the two explanations that fit it.** What is measured is that **one** SRAM point (2,338
 GB/s) lands inside a band measured **from HBM**. That is equally consistent with **(i)** the TPC array capping at ~2.3–2.4 TB/s
 and **(ii)** SRAM's own supply to a TPC happening to be ~2.3–2.4 TB/s. **Nothing in this measurement
-distinguishes them**; the discriminating test is {numref}`sec-what-this-chapter-does-not-establish-4` item 2(b) — push the SRAM arm past the array's
+distinguishes them**; the discriminating test is {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-4>` item 2(b) — push the SRAM arm past the array's
 rate, or use an engine with more appetite per core.
 
 *(The per-core column in the table above is a division of the aggregate by the 24 TPCs in
@@ -1134,7 +1134,7 @@ for it (`m_mmeBundles` slices MME operands to fit SRAM; `flatten_mme` propagates
 them, {numref}`sec-there-are-two-sram-subsystems-and-one-of-them-is-dead-code`). **What stops it is
 the compiler, not the silicon:** an MME operand marked `inSram: true` with `Num of slices: 1` does
 **not** shrink the workspace, so that placement **adds a staging copy rather than replacing one**.
-That is {numref}`sec-what-this-chapter-does-not-establish-4` item 1, and it is the open half of the
+That is {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-4>` item 1, and it is the open half of the
 question. **Provenance:** {numref}`Evidence %s <ev-sram-worth>`.
 
 **The levers that produced these numbers, in the order they paid** — kernel-level, and transferable to
@@ -1166,7 +1166,7 @@ could not distinguish memories at all. **A null from a slow kernel is a null abo
 
 **What this measurement does not establish, stated so it is not built on:**
 
-- **Nothing about the MME path.** This is a TPC result; {numref}`sec-what-this-chapter-does-not-establish-4` item 1 is untouched by it.
+- **Nothing about the MME path.** This is a TPC result; {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-4>` item 1 is untouched by it.
 - **Nothing about SRAM's bandwidth above the TPC band.** 2,338 GB/s is where our **instrument** stopped
   — whether that is the array's cap or SRAM's own supply to a TPC is not separated by one point ({numref}`sec-what-it-is-worth-measured-and-why-the-gain-is-small`).
 - **The harness's own per-rep overhead is not measured**, so the two ratios are **lower bounds** on
@@ -1276,7 +1276,7 @@ this table is the raw mapping.)
 
 ---
 
-## What to carry forward
+## What to carry forward — SRAM
 
 1. **SRAM is 48 MiB at `0x1000fffffd000000`, one pool shared by 24 TPCs and 4 MMEs**, and
    `SRAM_BASE + 48 MiB` is the driver's `DRAM_PHYS_BASE`. **Copying past the aperture faults the
@@ -1322,4 +1322,4 @@ this table is the raw mapping.)
 
 ---
 
-**What this chapter leaves open:** the register of what this chapter leaves UNKNOWN is {numref}`sec-what-this-chapter-leaves-unknown`, and the register of what this chapter does not establish is {numref}`sec-what-this-chapter-does-not-establish-4` — both in {doc}`evidence/01-hardware`.
+**What this chapter leaves open:** the register of what this chapter leaves UNKNOWN is {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>`, and the register of what this chapter does not establish is {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-4>` — both in {doc}`evidence/01-hardware`.

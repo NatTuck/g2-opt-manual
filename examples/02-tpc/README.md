@@ -49,7 +49,7 @@ python3 gate_add1.py          # the bit-exact gate, no test framework needed
 ```
 
 `GC_KERNEL_PATH` is a **colon-separated list and both entries are load-bearing**. Three measured
-facts, all in chapter 9 §9.5:
+facts, all in [chapter 2](../../02-tpc.md) §2.11:
 
 * **without our library** — `GC_KERNEL_PATH=/usr/lib/habanalabs/libtpc_kernels.so` alone — the GUID
   cannot be resolved and the op fails with `Graph compile failed … synStatus 26 [Generic failure] …
@@ -68,8 +68,8 @@ facts, all in chapter 9 §9.5:
 One more, and it is the opposite of what the variable names suggest: the disk cache's filename is
 `<graph hash>_a16fb581eee_syn<version>.recipe`, and that middle field is a **constant**. Editing the
 kernel and rebuilding does not invalidate the cache — the chapter **infers** that you are then served
-the stale recipe (§9.5.3, which tags it INFERRED and says what would settle it). Keep one cache
-directory per build, or set `delete_on_init`. Chapter 9 §9.5.3 has the source and the measurements.
+the stale recipe (§2.11.3, which tags it INFERRED and says what would settle it). Keep one cache
+directory per build, or set `delete_on_init`. §2.11.3 has the source and the measurements.
 
 `test_add1_op.py` is upstream's pytest test and needs `pytest`, which is **not installed in this
 container** (`pip` here cannot run: it walks a directory it may not read). `gate_add1.py` is the same
@@ -81,12 +81,12 @@ bit-exact check without a framework, so `run.sh` always has a gate to run.
 Neither is part of upstream. Both exist because the chapter needs the check, not the claim.
 
 ```sh
-# §9.4: does the GUID become a device event, and how many TPCs did the node get?
+# §2.10: does the GUID become a device event, and how many TPCs did the node get?
 export GC_KERNEL_PATH="$PWD/tpc_kernel_lib/build/libadd1_kernels.so:/usr/lib/habanalabs/libtpc_kernels.so"
 export PT_HPU_LAZY_MODE=0
 python3 check_guid_in_trace.py      # writes build/add1_trace.json
 
-# §9.6: does the op compose under torch.compile on this stack?
+# §2.12: does the op compose under torch.compile on this stack?
 python3 check_torch_compile.py
 ```
 
@@ -130,8 +130,8 @@ added directory** — a complete accounting, so nothing in this tree is unattrib
 | **modified** | `tpc_kernel_lib/CMakeLists.txt` | `TPC_INCLUDE_DIR_KERNELS` is `${CMAKE_SOURCE_DIR}/kernels/include` instead of the absolute path inside one developer's checkout |
 | **added** | `build.sh` | upstream documented the four build commands inline in prose |
 | **added** | `run.sh` | the environment, then demo + gate. It uses `setup.py build`, not `setup.py install --user`: upstream's install wrote into `$HOME/.local`, and `custom_add1.py` already globs `build/lib.linux-x86_64-*/`, so an in-tree build is enough and nothing is installed |
-| **added** | `check_guid_in_trace.py` | §9.4's verification — the GUID as a device event, and the per-TPC census |
-| **added** | `check_torch_compile.py` | §9.6's verification — eager vs `torch.compile`, plus a control arm |
+| **added** | `check_guid_in_trace.py` | §2.10's verification — the GUID as a device event, and the per-TPC census |
+| **added** | `check_torch_compile.py` | §2.12's verification — eager vs `torch.compile`, plus a control arm |
 | **added** | `gate_add1.py` | 57 lines. The bit-exact gate as a standalone program: `pytest` is not installed in this container, and a gate is what has to run everywhere |
 | **added** | `tpc_kernel_lib/kernels/include/kernel_config.h` | vendored from `HabanaAI/Habana_Custom_Kernel` @ `06e73bba`, licence header intact. It is *not* part of the `habanatools` package, which ships only `tpc_kernel_lib_interface.h`, `gc_interface.h` and the test-core headers, so the kernel cannot compile without it |
 

@@ -117,7 +117,7 @@ by a large factor show nothing either way).
   placement** (`PRE_PARTITIONER` pass + trace) — never infer from the namespace.
   → *{numref}`sec-customness-is-not-the-discriminator-and-this-trap-is-worth-a`, {numref}`sec-recipe-boundaries-are-placement-not-op-identity`*
 - **Two HPU streams buy exactly zero overlap** — measured device-bound. Do not design around streams.
-  → *{numref}`sec-what-this-chapter-does-not-establish`, {numref}`sec-the-dead-end-register`*
+  → *{numref}`Evidence %s <sec-what-this-chapter-does-not-establish>`, {numref}`Evidence %s <sec-the-dead-end-register>`*
 - **MME ∥ TPC overlaps well; TPC ∥ DMA barely at all** — a shared-bottleneck effect, not dispatch order.
   → *{numref}`sec-the-max-rule-and-the-precondition-that-makes-it-true`*
 - **Control the co-tenant.** A rate measured with an uncontrolled co-resident engine is a property of
@@ -334,7 +334,7 @@ fault the card asynchronously; `AuxTensor.sramAlloc` is a dead field.
 
 ---
 
-## Dead ends — do not re-walk these → *{numref}`sec-the-dead-end-register`*
+## Dead ends — do not re-walk these → *{numref}`Evidence %s <sec-the-dead-end-register>`*
 
 Two HPU streams for overlap · region coalescing alone · launch/sync/recipe counts as the lever ·
 "remove the `cat`" · pre-dequantizing experts at load (HBM-blocked) · re-expressing a fused kernel in

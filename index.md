@@ -10,7 +10,7 @@
 ```{toctree}
 :maxdepth: 2
 :numbered:
-:caption: Part I — Reference
+:caption: Chapters
 
 01-hardware
 02-tpc
@@ -18,13 +18,6 @@
 04-scal
 05-synapse
 06-pytorch
-```
-
-```{toctree}
-:maxdepth: 2
-:numbered:
-:caption: Part II — Method
-
 07-overlap
 08-profiling
 09-iteration
@@ -32,6 +25,14 @@
 11-quantization
 12-multi-device
 ```
+
+**Parts.** Chapters 1–6 are **Part I — Reference** (the layer stack, bottom-up: hardware → TPC →
+MME/DMA → SCAL → Synapse → PyTorch). Chapters 7–12 are **Part II — Method** (top-down: overlap →
+profiling → iteration → porting → quantization → multi-device).
+
+> One `:numbered:` toctree, not two. Sphinx resets its chapter counter for each numbered toctree,
+> so two toctrees would render Part II as chapters 1–6 and make every `{numref}` "Section N.M"
+> ambiguous between a Part I and a Part II page.
 
 ```{toctree}
 :maxdepth: 2

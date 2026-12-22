@@ -228,7 +228,7 @@ per-rank arms, the no-self-report finding, the unpinned acquire path, and the th
 `synDeviceAcquireByDeviceType`, i.e. **first free module, skipping modules already held** (on this
 box: module `0`, then module `3`). Whether that order comes from the module table or from the
 driver's own enumeration is **not settled** — the two coincide here, so this arm cannot separate
-them ({numref}`sec-the-unknown-register`, item 16(a)). Two unpinned processes landed on *different* modules, and the pairing is
+them ({numref}`Evidence %s <sec-the-unknown-register>`, item 16(a)). Two unpinned processes landed on *different* modules, and the pairing is
 **not stable run to run** — it is a race. So unpinned concurrency already spreads; `HLS_MODULE_ID`
 buys **determinism**, not collision avoidance. **MEASURED**
 
@@ -287,7 +287,7 @@ figures' error term.
   which does **not** route to the acquire path. So a TP=N job spreads **by the by-type race**, not
   by a mechanism — our TP=4 runs complete, which under the exclusivity rule implies four distinct
   modules, but **no run read their placement back**. What *is* measured is the env-var path on a
-  bare `torch_hpu` process. The **UNKNOWN register ({numref}`sec-the-unknown-register`, item 16)** carries this with the
+  bare `torch_hpu` process. The **UNKNOWN register ({numref}`Evidence %s <sec-the-unknown-register>`, item 16)** carries this with the
   experiment that would settle it.
 - **Whether the module-id table also restricts the driver's unpinned choice is UNKNOWN.** The binary
   analysis finds no `HABANA_VISIBLE_MODULES` string in `libhl-thunk.so`, and the PT-bridge's by-type
@@ -295,7 +295,7 @@ figures' error term.
   (`hpu_isolation` §10.2). The two-process arm we *have* (two unpinned processes, watching which
   modules they take) used the container's **full** table, so it cannot separate the table from the
   container's `--device` cgroup: both processes land inside the table either way. A **discriminating**
-  arm is still open. *({numref}`sec-the-unknown-register`, item 16(a); {numref}`sec-what-this-chapter-leaves-unknown`.)*
+  arm is still open. *({numref}`Evidence %s <sec-the-unknown-register>`, item 16(a); {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>`.)*
 - **What `torch.device("hpu", N)` does when N ≠ the pinned module's index** — **MEASURED for an
   unpinned process**: the index is ignored, the bridge warns (`"hpu:X" notation is not supported
   ...`), and every allocation lands on the process's one acquired module (`hls_module_id` {numref}`sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes`). The

@@ -968,7 +968,7 @@ the framework-free gate. **MEASURED** *(both facts)*.
 
 exit **1**. **MEASURED.** The dtype arm still passes, because a wrong constant has nothing to do with dtype
 validation. A gate with only that arm would be decoration; this one separates the two failure classes. It still cannot tell you the kernel ran **once** (use {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`'s trace) or that no partial block
-wrote past the tensor's end ({numref}`sec-what-this-chapter-leaves-unknown-4` item 3).
+wrote past the tensor's end ({numref}`Evidence %s <sec-what-this-chapter-leaves-unknown-4>` item 3).
 
 ---
 
@@ -1031,7 +1031,7 @@ Stated rather than omitted, per the manual's convention. Each entry says what wo
 ---
 
 (sec-what-this-chapter-leaves-unknown-4)=
-## What this chapter leaves UNKNOWN
+## What this chapter leaves UNKNOWN — the TPC kernel workflow
 
 **Three questions an earlier draft carried are now answered and have left this register:** the recipe-cache
 key **cannot** change when a kernel library is rebuilt or a hashed environment variable changes — it is a

@@ -204,7 +204,7 @@ per-rank spawn arms, and the code-analysis provenance for the `set_device` guard
 **What unpinned does — and it is not "module 0".** With `HLS_MODULE_ID` unset the acquire path is
 `synDeviceAcquireByDeviceType`, i.e. **first free module, skipping modules already held**. Whether
 that order comes from the module table or from the driver's own enumeration is **not settled** — the
-two coincide here, so the arm cannot separate them ({numref}`sec-the-unknown-register`, item 16(a)).
+two coincide here, so the arm cannot separate them ({numref}`Evidence %s <sec-the-unknown-register>`, item 16(a)).
 Two unpinned processes landed on *different* modules, and the pairing is **not stable run to run** —
 it is a race. So unpinned concurrency already spreads; `HLS_MODULE_ID` buys **determinism**, not
 collision avoidance.

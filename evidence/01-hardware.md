@@ -661,7 +661,7 @@ allow MME, TPC, DMAs and RDMA NICs to operate in parallel"* — and the compiler
 {numref}`sec-there-are-two-sram-subsystems-and-one-of-them-is-dead-code`). **ASSUMED** for the design-intent quote, **source read** for the passes. **What stops it is the
 compiler, not the silicon — MEASURED:** an MME operand marked `inSram: true` with `Num of slices: 1`
 does **not** shrink the workspace, so that placement **adds a staging copy rather than replacing one**.
-That is {numref}`sec-what-this-chapter-does-not-establish-4` item 1, and it is the open half of the question.
+That is {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-4>` item 1, and it is the open half of the question.
 
 **How {numref}`sec-what-it-is-worth-measured-and-why-the-gain-is-small`'s measurement scores against this list**, because the list exists to be applied rather than
 admired:

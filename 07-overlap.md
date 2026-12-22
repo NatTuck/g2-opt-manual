@@ -380,7 +380,7 @@ own evidence.
 #### What is still not measured
 
 **How much of the ~20 ms host tail is sync *waiting* versus host *computing*.** That sub-question is
-still open ({numref}`sec-what-this-chapter-does-not-establish`, item 8) — the sync events carry a runtime stream id rather than an OS thread id, so
+still open ({numref}`Evidence %s <sec-what-this-chapter-does-not-establish>`, item 8) — the sync events carry a runtime stream id rather than an OS thread id, so
 they cannot be intersected with the runner-thread frames. It is a **different question** from which
 side of the ledger the step's wall is on, and the answer above does not depend on it.
 
@@ -418,7 +418,7 @@ conclusion as the table's TPC+DMA row.
   sweep gives a fixed component plus a per-byte component
   ({numref}`sec-the-co-residency-effect-the-most-useful-worked-example-in-th`).
 * **Not characterised:** how the scheduler shares time when the cross-engine groups are *unequal*
-  ({numref}`sec-what-this-chapter-does-not-establish` item 3). More than two engines in one recipe is
+  ({numref}`Evidence %s <sec-what-this-chapter-does-not-establish>` item 3). More than two engines in one recipe is
   now measured for the independent case — see the closure of item 4 in the same register.
 * **`MAX` is not bounded by anything other than the longer group** — the answer to "is it bounded by
   something else" is **no**, in general.
@@ -762,4 +762,4 @@ were run in and the traps that bite first.
 `README.md`. The figures behind this chapter come from synthetic single-recipe harness arms plus one
 port's decode trace, and every one of them is cited in the evidence file.
 
-**What this chapter does not establish:** {numref}`sec-what-this-chapter-does-not-establish`.
+**What this chapter does not establish:** {numref}`Evidence %s <sec-what-this-chapter-does-not-establish>`.

@@ -521,7 +521,7 @@ five.** This section named the five *copies* — the four sibling kernel arms (`
 docstring (`src/gates/step12_routed_spec_arm_gate.py`). Two more were fixed as well: the **shipped
 kernel header** itself, and a **seventh** the reviewer had not listed — `deepseek_v4.py`'s own
 `_dequant_v4_fp4` docstring, found by grepping the phrase once the first six were fixed.
-(`Archive/by-date/2026-10-12/fp4-op-contract/REPORT.md` {numref}`sec-what-this-chapter-leaves-unknown-2`.)
+(`Archive/by-date/2026-10-12/fp4-op-contract/REPORT.md` {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown-2>`.)
 
 **Reachability, measured.** The scales the fp4 kernel is actually fed are
 `layers.*.ffn.experts.*.w{1,2,3}.scale`: 33,792 tensors, **byte [118, 126] → k ∈ [−9, −1]** (the
@@ -779,7 +779,7 @@ call reads `F = 128` independent `(nibble, scale-byte)` pairs; the full 16 × 25
 |---|---|---|
 | 1 | **activation** | **plain SILU, NO clamp** — `h = silu(gate) · up`. `gate = 40, up = 40` → the device returns **1600.0** (a clamp at 10 would give 99.9955; at 7.0, 48.9554). Fitted over 8192 cells: no-clamp `rel = 6.30e-04` (96.24 % within 1 bf16 ulp), against **15.0** for clamp-±10 and **31.7** for clamp-±7.0; on the **1505** cells where the hypotheses differ by more than 2 ulp the device is no-clamp on **100.00 %** and clamp-±10 on **0.00 %**. ⇒ **not a drop-in for a model that clamps.** **The kernel's SILU is not bit-identical to a torch `silu`** — 96.24 % of cells within 1 bf16 ulp, 99.93 % within 2, max **2.13 ulp** — which is why the fit above has a residual at all rather than being exact. **MEASURED** |
 | 2 | **`limit` parameter** | **INERT on all three activation modes.** All three activation strings are honoured and none clamps — `relu(40) = 40` on the device, not 7. The clamped path is not merely unselected, it is **unreachable through this op**: `gpt_swiglu` is hardcoded `false` (`hpu_ops/backend/mixture_of_experts_gen.cpp:1441`), so the `1.702 / 7.0` pair that the same file writes into the params is never consumed. **MEASURED** (the inertness); **source read** (the unreachability) |
-| 3 | **gate/up layout, non-bias path** | **HALVES, not interleaved** — `w12 = cat(w1, w2, dim=0)`. `halves` fits at `rel = 6.3e-04`; `interleaved` at **`rel = 1.0000`**, i.e. *completely* wrong, so the two are not confusable. ⇒ **a silent gate/up-swap trap.** **Scope: this is the NON-BIAS op only.** The bridge's *bias* / GPT-SwiGLU path is a **different op and a different code path** (`gpt_swiglu = true`, `mixture_of_experts_gen.cpp:1553`, against `false` at `:1441`), and its layout is **UNKNOWN** ({numref}`sec-the-unknown-register` item 17). Do not read the two as a disagreement — see the note under this table. **MEASURED** |
+| 3 | **gate/up layout, non-bias path** | **HALVES, not interleaved** — `w12 = cat(w1, w2, dim=0)`. `halves` fits at `rel = 6.3e-04`; `interleaved` at **`rel = 1.0000`**, i.e. *completely* wrong, so the two are not confusable. ⇒ **a silent gate/up-swap trap.** **Scope: this is the NON-BIAS op only.** The bridge's *bias* / GPT-SwiGLU path is a **different op and a different code path** (`gpt_swiglu = true`, `mixture_of_experts_gen.cpp:1553`, against `false` at `:1441`), and its layout is **UNKNOWN** ({numref}`Evidence %s <sec-the-unknown-register>` item 17). Do not read the two as a disagreement — see the note under this table. **MEASURED** |
 | 4 | **e8m0 decode, bytes 0..254** | **PASS** — **4052 / 4068** finite cells are bit-identical to the correctly-rounded IEEE bf16 of the exact OCP MX value `fp4 × 2^(b−127)`. The 16 that differ are all **flush-to-zero** (see below), and the 28 non-finite cells are *exactly* `{true product exceeds bf16 max} ∪ {byte 255}` — verified by **set equality**. **MEASURED** |
 | 5 | **fp4 exponent fold at the top of the range** | **PASS — the op does NOT have our defect.** There is no reserved bin and **no sign clobber**: the overflow is IEEE-correct with the **sign preserved** (code 7, byte 253 → `+inf`; code 15, byte 253 → `−inf`). This is the axis the port actually cared about, and it is the one place the vendor op is **better** than ours. ⇒ **a port does not inherit the `t = exp + k` bug class from this op** — but it must not *assume* our saturating semantics either. **MEASURED** |
 | 6 | **block / group size** | **`block_size` is INERT — every value behaves as 32.** `8 / 16 / 64 / 128 / 0` all produce the `block_size = 32` answer, and a scale tensor shaped for anything other than `ceil(cols/32)` columns is a hard **graph-compile failure** (`synStatus 26`). **MEASURED** (the failure); **INFERRED** (the shape attribution — see the `synStatus 26` caveat below) — and it **contradicts the kernel source's own comment** (trap 2). |
@@ -793,7 +793,7 @@ GPT-SwiGLU path** (`gpt_swiglu = true`, `hpu_ops/backend/mixture_of_experts_gen.
 **different op and a different code path** from the one measured here (`mxfp4_fused_weights`,
 `gpt_swiglu = false`, `:1441`). So the `halves` result above is **not contradicted** by it, and the two
 must not be presented as a disagreement. What the *bias* path's split actually is remains **UNKNOWN**
-({numref}`sec-the-unknown-register` item 17) — it is the arm that wedges the card. *(The one genuine disagreement in the vendor
+({numref}`Evidence %s <sec-the-unknown-register>` item 17) — it is the arm that wedges the card. *(The one genuine disagreement in the vendor
 artifacts is doc-against-doc and about that path: a bridge test docstring
 (`tests/pytest_working/any_mode/test_hpu_mixture_of_experts_mxfp4.py:745`, in the same archived bridge
 tree as the `gen.cpp` comment above) says "interleaved", while **vllm-gaudi**'s own `swiglu_oai`
@@ -967,12 +967,12 @@ like-for-like chain benchmark is not yet built.**
 
 | # | UNKNOWN | why it is open |
 |---|---|---|
-| 1 | the on-device semantics of the **GPT-SwiGLU clamped path** (`limit`, `alpha`, the gate/up split) — **a different op** (`bias_mxfp4_fused_weights`, `gpt_swiglu = true`) from the one measured above | the op that reaches it **wedged the compute queue** with a 30 s timeout on its first execution and was not retried. Its split is **UNKNOWN**: a bridge test docstring (`tests/pytest_working/any_mode/test_hpu_mixture_of_experts_mxfp4.py:745`) says *interleaved*, while vllm-gaudi's own `swiglu_oai` reference (`vllm_gaudi/models/minimax_m3_sparse.py`) says split/first-half — a doc-against-doc disagreement we have not resolved, and **not** evidence about the non-bias path's measured `halves`. The clamped formula we have is framework source, **not** a device measurement. ({numref}`sec-the-unknown-register` item 17.) |
-| 2 | whether the byte-255 scale is `inf` or `NaN` | the op cannot distinguish them (`0 × either = NaN`). ({numref}`sec-the-unknown-register` item 18a.) |
-| 3 | the mechanism of the flush-to-zero | measured behaviour, unmeasured cause. ({numref}`sec-the-unknown-register` item 18b.) |
-| 4 | **multi-expert correctness** | the probe used one expert; a `topk` routing table is a different contract, and a naive all-zeros table gave garbage. ({numref}`sec-the-unknown-register` item 19.) |
-| 5 | like-for-like cost of the vendor op vs a dequant + fp8-GEMM chain | not built (above). ({numref}`sec-the-unknown-register` item 20.) |
-| 6 | cost at the real production shape and real expert count | the microbenchmark shape is synthetic. ({numref}`sec-the-unknown-register` item 20.) |
+| 1 | the on-device semantics of the **GPT-SwiGLU clamped path** (`limit`, `alpha`, the gate/up split) — **a different op** (`bias_mxfp4_fused_weights`, `gpt_swiglu = true`) from the one measured above | the op that reaches it **wedged the compute queue** with a 30 s timeout on its first execution and was not retried. Its split is **UNKNOWN**: a bridge test docstring (`tests/pytest_working/any_mode/test_hpu_mixture_of_experts_mxfp4.py:745`) says *interleaved*, while vllm-gaudi's own `swiglu_oai` reference (`vllm_gaudi/models/minimax_m3_sparse.py`) says split/first-half — a doc-against-doc disagreement we have not resolved, and **not** evidence about the non-bias path's measured `halves`. The clamped formula we have is framework source, **not** a device measurement. ({numref}`Evidence %s <sec-the-unknown-register>` item 17.) |
+| 2 | whether the byte-255 scale is `inf` or `NaN` | the op cannot distinguish them (`0 × either = NaN`). ({numref}`Evidence %s <sec-the-unknown-register>` item 18a.) |
+| 3 | the mechanism of the flush-to-zero | measured behaviour, unmeasured cause. ({numref}`Evidence %s <sec-the-unknown-register>` item 18b.) |
+| 4 | **multi-expert correctness** | the probe used one expert; a `topk` routing table is a different contract, and a naive all-zeros table gave garbage. ({numref}`Evidence %s <sec-the-unknown-register>` item 19.) |
+| 5 | like-for-like cost of the vendor op vs a dequant + fp8-GEMM chain | not built (above). ({numref}`Evidence %s <sec-the-unknown-register>` item 20.) |
+| 6 | cost at the real production shape and real expert count | the microbenchmark shape is synthetic. ({numref}`Evidence %s <sec-the-unknown-register>` item 20.) |
 
 ---
 
@@ -1180,7 +1180,7 @@ step** and **1.358× on the prefill step**; the dequant is a small share of a 43
 3.853× does not survive to the model. Both numbers are real; they are **different quantities**, and
 the 3.853× must never be read as "the model got 3.853× faster".
 
-**Whole-model decode at TP=4 — the run that closes {numref}`sec-the-unknown-register` item 21, and it is bit-exact.** *Five arms,
+**Whole-model decode at TP=4 — the run that closes {numref}`Evidence %s <sec-the-unknown-register>` item 21, and it is bit-exact.** *Five arms,
 one engine process each, **four modules held simultaneously** (`HABANA_VISIBLE_MODULES = 0,3,6,7` —
 **not** one of the vendor's recommended 4-Gaudi combinations; {numref}`sec-setting-habanavisibledevices-inside-a-container-that-already`), the
 W0-anchor config (TP=4, EP, `max_model_len` 2048, fp8 quant, bf16 KV), a **cold per-arm recipe cache**,

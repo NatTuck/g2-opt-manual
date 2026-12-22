@@ -27,7 +27,7 @@ engine mapping, not the guid selecting hardware. Corroboration: a TPC kernel nam
 `matrix_multiply_dram_f32` exists, so "the matmul guid" is not unique.
 
 **Consequence:** you cannot place an op on an engine by choosing a guid. You influence placement
-indirectly, by what the compiler can cluster (see Chapter 2).
+indirectly, by what the compiler can cluster (see [chapter 5](../../05-synapse.md)).
 
 ### 2. Two API details that cost real time in the C++ example
 
@@ -67,7 +67,7 @@ merge the device intervals, take the complement, histogram the holes by width, a
 wide ones are rank-aligned against a null.
 
 `gap_histogram.py` does that on a trace you already have. On the manual's own W0 decode arm it
-reproduces §3.6.4's `merged` to four decimals and shows that **~42 % of the gap is ~21,000 sub-50 µs
+reproduces [chapter 10](../../10-porting.md)'s `merged` to four decimals and shows that **~42 % of the gap is ~21,000 sub-50 µs
 holes per step** (launch granularity, tracking op count) while the multi-millisecond part is **5
 holes per step** — too few to be one per layer, and not aligned across the four ranks. The lesson
 generalises: **count the holes before you name them.** The `--selftest` is the control that makes a

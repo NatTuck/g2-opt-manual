@@ -35,7 +35,7 @@ library exposes `GAUDI_QMAN_ID_DMA0..7` — **eight queue-manager ids**. **MEASU
 > thread numbering (see {numref}`sec-the-three-engines`); the queue ids are the hardware's own enum, which as the next
 > subsection shows contains **32 EDMA queues**, not 8. So do not read "eight QMAN ids" as
 > confirming "eight DMA queues" — that agreement is a coincidence of small integers, and the
-> question of which physical queues the profiler's tids correspond to is open ({numref}`sec-what-this-chapter-leaves-unknown`, item 4).
+> question of which physical queues the profiler's tids correspond to is open ({numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>`, item 4).
 
 ---
 
@@ -70,7 +70,7 @@ static bool gaudi2_is_edma_queue_id(u32 queue_id)
 it.** The HCL-dedicated tids are neither host PCIe nor `compute_edma`, and the hardware genuinely
 has a **third** family (NIC) for that role — so the three-way split is not something we invented
 to explain an anomaly. But the driver's own queue enum gives the family *taxonomy*, not the
-**tid→queue mapping**, so **which** family tids `4073/4082/4083` belong to remains open ({numref}`sec-what-this-chapter-leaves-unknown`).
+**tid→queue mapping**, so **which** family tids `4073/4082/4083` belong to remains open ({numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>`).
 Read the claim as "supported", not "settled".
 
 > **Why this cost us time.** We had been treating "the DMA engine" as a single serial resource
@@ -78,7 +78,7 @@ Read the claim as "supported", not "settled".
 > on a rule that did not survive contact with the lane layout. The lane split above **splits**
 > that earlier ruling: it covered tids `3090/3091/4082/4083` and called them all host; on the
 > lane layout **`3090/3091` remain host**, while **`4073/4082/4083` are device lanes** (the
-> HCL-dedicated ones). **Not fully settled** — see {numref}`sec-what-this-chapter-leaves-unknown`.
+> HCL-dedicated ones). **Not fully settled** — see {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>`.
 
 ---
 
@@ -119,7 +119,7 @@ driver's queue-selection path).
 
 **Where the two open questions live.** Both are carried in the hardware chapter's register:
 item 3 (the round-robin queue-selection rule) and item 4 (which queue family tids
-`4073/4082/4083` belong to) — {numref}`sec-what-this-chapter-leaves-unknown` in
+`4073/4082/4083` belong to) — {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>` in
 {doc}`/evidence/01-hardware`.
 
 ---
@@ -130,4 +130,4 @@ Flash port on a 4-AIP Gaudi 2 container (`[DSv4F]`); the driver source reads are
 Linux `master` and are cited by symbol rather than by line number, so they stay checkable across
 releases.
 
-**What this chapter leaves open:** {numref}`sec-what-this-chapter-leaves-unknown` (items 3 and 4).
+**What this chapter leaves open:** {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown>` (items 3 and 4).

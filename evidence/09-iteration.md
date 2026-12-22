@@ -91,7 +91,7 @@ prefill recipe of the same span carries **1,024** `MoeMultiplexer` nodes, **514*
 
 **What this example does not yet have:** the rewrite. The floor is declared, the measured value is
 attributed, and the gap is quantified — but no rewrite has been attempted and no harness exists for
-this span. {numref}`sec-what-this-chapter-does-not-establish-3` records that as the open item.
+this span. {numref}`Evidence %s <sec-what-this-chapter-does-not-establish-3>` records that as the open item.
 
 ---
 

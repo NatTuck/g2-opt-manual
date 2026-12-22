@@ -11,7 +11,9 @@ Gaudi 2 without access to the source project it was distilled from.
 
 ## How to read this manual
 
-Every non-obvious claim is tagged with its **basis**. This is the manual's most valuable
+Every non-obvious claim is tagged with its **basis**. The tags live in the **evidence files**
+(`evidence/NN-topic.md`): a main chapter carries no basis tag, and points at its evidence with
+`{numref}`Evidence %s <ev-…>``. This is the manual's most valuable
 property — a number whose provenance is unknown is worse than no number, because it gets
 built on.
 

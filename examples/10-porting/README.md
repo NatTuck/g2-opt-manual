@@ -59,7 +59,7 @@ undercount the path by **3.4×**.
 
 ## Dead ends these examples encode
 
-Recorded so nobody re-walks them (chapter 3 §3.8 has the full register).
+Recorded so nobody re-walks them (chapter 10's evidence file has the full register).
 
 | dead end | why |
 |---|---|
