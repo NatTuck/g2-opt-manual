@@ -1,4 +1,4 @@
-# 4. The TPC execution model
+# The TPC execution model
 
 **Status: draft.** Tags follow the manual's convention — **MEASURED** / **source read** / **ASSUMED** /
 **INFERRED** / **UNKNOWN** ([README](README.md#how-to-read-this-manual)). Every number below is
@@ -11,12 +11,12 @@ do. Chapters 1 and 2 stop at "24 TPC cores, and here is how to make them overlap
 This chapter opens the TPC and answers the three questions a porter hits as soon as they write a kernel
 of their own:
 
-1. **How many kinds of concurrency are there inside a TPC, and what is each one's unit?** (§4.1)
-2. **What is the cost currency of TPC code?** — and the answer is *not* the instruction. (§4.2)
-3. **What do the vector registers, the dtypes and the source forms actually do?** (§4.3–§4.4)
+1. **How many kinds of concurrency are there inside a TPC, and what is each one's unit?** ({numref}`sec-three-levels-of-concurrency-each-with-its-own-unit`)
+2. **What is the cost currency of TPC code?** — and the answer is *not* the instruction. ({numref}`sec-the-cost-currency-is-the-bundle-not-the-instruction`)
+3. **What do the vector registers, the dtypes and the source forms actually do?** ({numref}`sec-vector-registers-and-dtype-rules`–{numref}`sec-shuffle-i8-a-correction-recorded-with-its-calibration`)
 
-It closes with the recipe for checking any of this yourself from a listing (§4.5) and with its own
-UNKNOWN register (§4.6).
+It closes with the recipe for checking any of this yourself from a listing ({numref}`sec-how-to-verify-any-of-this-yourself`) and with its own
+UNKNOWN register ({numref}`sec-what-this-chapter-leaves-unknown-2`).
 
 > **Why this is chapter 4 and not chapter 1.5.** The material is the layer *under* chapter 1, but
 > renumbering the three existing chapters would rewrite their cross-references and their history. The
@@ -25,21 +25,22 @@ UNKNOWN register (§4.6).
 
 **One naming trap, stated up front.** The word **"bundle"** is overloaded. A **VLIW bundle** (this
 chapter) is one issue group of up to four instructions inside a TPC. A **`bundle_index`** in a
-`DUMP_POST_GRAPHS` dump ([§1.3](01-basics.md), [§2.10](02-regions.md)) is *graph* bundle slicing — a
+`DUMP_POST_GRAPHS` dump ({numref}`sec-the-op-engine-map`, {numref}`sec-the-instrument-dumppostgraphs`) is *graph* bundle slicing — a
 grouping of IR nodes, unrelated to issue. Do not carry a fact from one to the other.
 
 ---
 
-## 4.1 Three levels of concurrency — each with its own unit
+(sec-three-levels-of-concurrency-each-with-its-own-unit)=
+## Three levels of concurrency — each with its own unit
 
 There are **three** independent kinds of concurrency in TPC code. They compose, they are easy to
 confuse, and each has a different unit:
 
 | level | the unit | the mechanism | where |
 |---|---|---|---|
-| **intra-instruction** | the **VLIW bundle** — 4 slots | up to 4 instructions issue in one cycle, one per slot | §4.1.1 |
-| **intra-TPC** | the **TPC** | the vector ALU pipe and the memory system drain **asynchronously** | §4.1.2 |
-| **inter-node** | the **recipe** | TPC ∥ MME ∥ DMA execution windows intersect | [§2.2](02-regions.md) — not restated here |
+| **intra-instruction** | the **VLIW bundle** — 4 slots | up to 4 instructions issue in one cycle, one per slot | {numref}`sec-intra-instruction-is-a-4-slot-vliw-bundle` |
+| **intra-TPC** | the **TPC** | the vector ALU pipe and the memory system drain **asynchronously** | {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n` |
+| **inter-node** | the **recipe** | TPC ∥ MME ∥ DMA execution windows intersect | {numref}`sec-the-four-condition-overlap-law` — not restated here |
 
 **Getting the level wrong is the classic mistake.** "It didn't overlap" at one level is not evidence
 about another: a kernel can be perfectly packed at the bundle level and still be memory-bound, and a
@@ -47,10 +48,11 @@ recipe can carry a flawless bundle schedule and have zero cross-engine overlap.
 
 **And there is no fourth level.** The concurrency inside a TPC is not "more work items per core" —
 the TPC is a **single-context** core, so there is no wave, no warp and **no occupancy to tune**. The
-negative is stated with its evidence in §4.1.4, and it is load-bearing: it is what makes §4.1.2 a
+negative is stated with its evidence in {numref}`sec-there-is-no-fourth-level-no-wave-no-warp-no-occupancy`, and it is load-bearing: it is what makes {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n` a
 `MAX` rather than a `SUM`.
 
-### 4.1.1 Intra-instruction: `{...}` is a 4-slot VLIW bundle
+(sec-intra-instruction-is-a-4-slot-vliw-bundle)=
+### Intra-instruction: `{...}` is a 4-slot VLIW bundle
 
 A `{...}` group in a `tpc-clang -S` listing is **not a textual grouping — it is the machine's issue
 group**, a VLIW bundle with exactly **four slots**, named **`load`, `scalar`, `vector`, `store`**.
@@ -85,7 +87,7 @@ Exact on four kernels: `vecop_i8_copy` 94 = 94, `vecop_i8_wide7` 169 = 169, `vec
 in this project regressed device time on the default listing's line count and concluded "the device
 charges every emitted instruction, NOPs included". The regression was right; the mechanism it named
 was wrong — it was regressing on the **bundle** count all along. NOPs inside an occupied bundle are
-free. To count bundles exactly, use `--tpc-asm-format=2` (§4.5).)*
+free. To count bundles exactly, use `--tpc-asm-format=2` ({numref}`sec-how-to-verify-any-of-this-yourself`).)*
 
 **How many instructions ride in a bundle?** At most **4** — one per slot — and in the shipping build,
 almost never more than one. Whole-kernel census over 2,815 default-build bundles:
@@ -113,14 +115,15 @@ That report now carries a dated annotation at each site. **Do not restore 93 %.*
 
 The fp4 `dec()` body is **61.5 vector ops**, so its floor is **61.5 bundles** — not 4× less. Co-issue
 can hide *load/store/scalar* work behind vector work; it **cannot** multiply vector throughput.
-**INFERRED** (the floor is arithmetic; the 0.556 ns is §4.2.1).
+**INFERRED** (the floor is arithmetic; the 0.556 ns is {numref}`sec-the-device-retires-one-bundle-per-cycle`).
 
-### 4.1.2 Intra-TPC: the ALU pipe and the memory system overlap — a `MAX`, not a sum
+(sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n)=
+### Intra-TPC: the ALU pipe and the memory system overlap — a `MAX`, not a sum
 
 The second level is *within* a single TPC and needs **no same-cycle issue at all**. The load/store
 slots hand requests to the memory system, which drains them **asynchronously** while the vector pipe
 keeps issuing. **This is the only overlap a TPC has** — the core is single-context, so there is no
-second work item to fill the pipe while the memory drain proceeds (§4.1.4) — which is why the
+second work item to fill the pipe while the memory drain proceeds ({numref}`sec-there-is-no-fourth-level-no-wave-no-warp-no-occupancy`) — which is why the
 relation below is a `MAX` and not a sum. The measured relation is a **max**:
 
 ```
@@ -130,15 +133,15 @@ t     = MAX(t_ALU, t_mem)
 ```
 
 **MEASURED.** *(Artifact: the four-arm device family at the production tile `[4096,2048]`, `span`
-statistic — `Archive/by-date/2026-10-09/fp4_arith/README.md` §1.6; the re-fit and the `max` form are
+statistic — `Archive/by-date/2026-10-09/fp4_arith/README.md` {numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`; the re-fit and the `max` form are
 in `Archive/by-date/2026-10-12/arith_review/FINDINGS.md` §3 and restated in `tpc-coissue/REPORT.md`
 §5. **`t_mem = 15.334 µs` is the `varc` arm's span at that tile, not a hardware floor** — the
 `5.954 µs` floor is the *copy* arm's, at a different shape, and belongs to `tpc-issue-rate-ceiling/`.
 The `6.436 + 0.8189` coefficients are the `span` re-fit; the archived fit reads `6.471 + 0.8183`.)*
 The 0.81 µs-per-instruction slope is the same family as chapter 3's "~0.81 µs per
-instruction/iteration" — [§3.4.5](03-porting.md).
+instruction/iteration" — {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`.
 
-**This is a different mechanism from §4.1.1's co-issue, and one experiment separates them.** The
+**This is a different mechanism from {numref}`sec-intra-instruction-is-a-4-slot-vliw-bundle`'s co-issue, and one experiment separates them.** The
 evidence is a **hard memory floor** that six different well-packed arms sit on exactly, at
 `[16384,2048]`:
 
@@ -154,31 +157,33 @@ the memory system became the binding resource at **2.26–2.43 TB/s**. Arms **ab
 
 > **So: co-issue shrinks the issue term; memory overlap caps the total at the memory term.**
 > Independent levers, additive where applicable. On the fp4 kernel the memory term is irrelevant
-> (490–590 GB/s against a 2.3 TB/s floor — §4.2.4) and the issue term is everything.
+> (490–590 GB/s against a 2.3 TB/s floor — {numref}`sec-the-win-on-the-shipped-kernel-and-where-the-flag-goes`) and the issue term is everything.
 
-### 4.1.3 Inter-node: TPC ∥ MME ∥ DMA
+(sec-inter-node-tpc-mme-dma)=
+### Inter-node: TPC ∥ MME ∥ DMA
 
 The third level is across engines, and the manual already has its law: the **four-condition overlap
 law** — one Synapse submission, different engines, no dataflow edge, comparable durations; violating
 any of the first three gives `CROSS` exactly `0.0000`, and the fourth is a **detectability** condition
 whose violation gives a *small, non-discriminating* `CROSS` rather than zero
-([§2.2](02-regions.md)). The reason it matters *here* is that it is a
-**different kind of statement** from §4.1.1–§4.1.2: it is about **submission structure**, not
-instruction scheduling. A perfectly packed kernel (§4.2) does nothing for it, and vice versa. For how
+({numref}`sec-the-four-condition-overlap-law`). The reason it matters *here* is that it is a
+**different kind of statement** from {numref}`sec-intra-instruction-is-a-4-slot-vliw-bundle`–{numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`: it is about **submission structure**, not
+instruction scheduling. A perfectly packed kernel ({numref}`sec-the-cost-currency-is-the-bundle-not-the-instruction`) does nothing for it, and vice versa. For how
 much overlap is *worth*, and the occupancy law that says the wall tracks the **union** and not the sum,
-see [§2.6](02-regions.md) and [chapter 0](00-tldr.md#the-one-measurement-rule-that-changes-what-you-optimise).
+see {numref}`sec-the-max-rule-and-the-precondition-that-makes-it-true` and {doc}`00-tldr`.
 
-### 4.1.4 There is no fourth level: no wave, no warp, no occupancy
+(sec-there-is-no-fourth-level-no-wave-no-warp-no-occupancy)=
+### There is no fourth level: no wave, no warp, no occupancy
 
 The three levels above are all there is, and the negative is load-bearing enough to state with its
 evidence: **the TPC is a single-context core.** There is no wave, no warp, no lockstep width below
 the register, no work-item notion distinct from the index space — there is no lane id either: the
 compiler's own string table carries `v_lane_id_8/16/32` and the call is **rejected**
-(`Archive/by-date/2026-10-12/vector-op-throughput/` §5.4) — and **no occupancy to tune**.
+(`Archive/by-date/2026-10-12/vector-op-throughput/` {numref}`sec-the-activity-mode-is-a-decision-with-three-answers`) — and **no occupancy to tune**.
 
 **No lockstep width below the register.** A 256-lane `i8` kernel and a 64-lane `f32` kernel with the
 **same skeleton, the same inner trip count and the same number of index-space points** take the
-**same time** — because one instruction consumes the whole 256-byte register either way (§4.3.1).
+**same time** — because one instruction consumes the whole 256-byte register either way ({numref}`sec-one-register-256-bytes-one-native-lane-width-per-element-siz`).
 Same kernel family (`dep`, `U = 4`), same shapes, `n = 15`, `warm = 4`, and the three rows below are
 the ones where **both arms get the same `WE`** so the comparison is like for like:
 
@@ -209,30 +214,32 @@ within a TPC, ROIs within a node, nodes within a recipe — executes **one work 
 **The consequence, stated once, because it is the whole reason this subsection exists:**
 
 > **Because a TPC has no second context, nothing inside a TPC can hide anything else's latency.**
-> The only overlap available inside a TPC is the **asynchronous memory drain** of §4.1.2 — the load
+> The only overlap available inside a TPC is the **asynchronous memory drain** of {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n` — the load
 > and store slots hand requests to the memory system and the vector pipe keeps issuing while they are
 > *in flight*. That is a throughput overlap between two resources, not co-residency, and it is
-> exactly why §4.1.2's relation is `t = MAX(t_ALU, t_mem)` rather than `t_ALU + t_mem`.
+> exactly why {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`'s relation is `t = MAX(t_ALU, t_mem)` rather than `t_ALU + t_mem`.
 
 It also explains two results the chapter already carries, both of which were previously described
-only as measurements: §4.2.7's `vliw-td` win and §4.3.5's 1.47× restructuring win are **pure schedule
+only as measurements: {numref}`sec-headroom-and-the-4-that-was-never-there`'s `vliw-td` win and {numref}`sec-structuring-independent-work-goes-inside-the-body`'s 1.47× restructuring win are **pure schedule
 edits**, and they are worth exactly what they remove from the schedule — the machine has nothing else
 to issue into the NOP slots. **And it is the reason the index space is the only work-division knob
-there is**: more points per TPC is not parallelism, it is queue depth (§4.2.9).
+there is**: more points per TPC is not parallelism, it is queue depth ({numref}`sec-how-long-does-a-node-take-the-index-space-is-the-work-divisi`).
 
 *Artifact: `Archive/by-date/2026-10-13/tpc-wave/` — `REPORT.md` §1 and §3, `tools/overlapcheck.py`,
 `json/dt_cmp.json`, `json/two_node.json`.*
 
 ---
 
-## 4.2 The cost currency is the **bundle**, not the instruction
+(sec-the-cost-currency-is-the-bundle-not-the-instruction)=
+## The cost currency is the **bundle**, not the instruction
 
 This is the chapter's most actionable lesson, so it gets the most evidence.
 
-### 4.2.1 The device retires one bundle per cycle
+(sec-the-device-retires-one-bundle-per-cycle)=
+### The device retires one bundle per cycle
 
 `hl-smi` reports `clocks.limit.tpc = 1800 MHz` — and **no** `clocks.current.tpc` key exists at all, so
-the instantaneous TPC clock is not observable on this stack (§4.6). At 1.8 GHz one cycle is
+the instantaneous TPC clock is not observable on this stack ({numref}`sec-what-this-chapter-leaves-unknown-2`). At 1.8 GHz one cycle is
 **0.5556 ns**, and the model
 
 ```
@@ -252,27 +259,28 @@ predicts five arms over four independent kernels to **0.6–1.7 %**:
 **MEASURED.** All four slots of a bundle issue in that one cycle — nothing else explains 1.008 at 75
 bundles/iteration carrying 70.75 real instructions. *(A sixth arm at that shape, `sel_K8v`, is
 **omitted from the table on purpose, and the omission is the point**: it sits on the memory floor of
-§4.1.2 — 44.48 µs at 2.263 TB/s — so an issue-only model does not describe it, and its `meas/pred` is
+{numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n` — 44.48 µs at 2.263 TB/s — so an issue-only model does not describe it, and its `meas/pred` is
 **1.238**. The model is validated on the five arms that are issue-bound, not on all six.)*
 
 **This also reconciles two figures that look like different constants.** An earlier measurement of this
 same hardware reported **0.544–0.621 ns per *emitted slot*** (the fp4 band within it is
 0.578–0.586); this one reports **0.5556 ns per *bundle***. They are the same measurement, because in
 the shipping build the default listing's line count *is* the bundle count to within the small number
-of bundles that carry ≥2 real instructions (§4.1.1). The correct statement to carry is:
+of bundles that carry ≥2 real instructions ({numref}`sec-intra-instruction-is-a-4-slot-vliw-bundle`). The correct statement to carry is:
 
 > **0.556 ns per VLIW bundle per TPC at 1.8 GHz, with up to four instructions riding in it.**
 > *(Source for the slot-rate figures: the issue-rate-ceiling study — 0.544 ns/slot marginal best,
 > 0.578–0.586 ns/slot for the fp4 kernel, i.e. within 6–8 % of the best observed. Artifact:
 > `Archive/by-date/2026-10-12/tpc-issue-rate-ceiling/`.)*
 
-### 4.2.2 The shipping scheduler leaves most of the bundle count on the table
+(sec-the-shipping-scheduler-leaves-most-of-the-bundle-count-on-th)=
+### The shipping scheduler leaves most of the bundle count on the table
 
 The compiler **can** pack — the fp4 prologue carries a genuine 4-wide bundle, `mov.i8 %V13, 0x0 |
 add.i32 %S12, %S35, 0x1 | mov.i8 %V12, 0x0 | set_indx %I2, b00010, %S35` — but by default it does not.
 **The default pre-RA scheduler for this target is `source`**: `--pre-RA-sched=source` is
 **byte-identical in `.text`** to passing no flag at all, which is how "the default is `source`" is
-properly proved (§4.2.5).
+properly proved ({numref}`sec-safety-and-two-traps`).
 
 The lever is a **scheduler flag, not a source change**:
 
@@ -295,12 +303,13 @@ count:
 | `vecop_i8_sel_K8` | 35.25 | 11.75 | 3.000 | 12.75 → 13.75 |
 | `vecop_i8_sel_K16` | 67.25 | 19.50 | **3.449** | 20.75 → 21.75 |
 | `vecop_i8_decbody` (fp4 `dec()` verbatim) | 75.00 | 63.00 | **1.190** | 66.75 → **71.75** |
-| `fp4_dequant_base`, **pre-guard revision** (today's shipped source compiles to **84.50 → 69.25**, §4.2.4) | 76.00 | 65.00 | 1.169 | 70.75 → **77.25** |
+| `fp4_dequant_base`, **pre-guard revision** (today's shipped source compiles to **84.50 → 69.25**, {numref}`sec-the-win-on-the-shipped-kernel-and-where-the-flag-goes`) | 76.00 | 65.00 | 1.169 | 70.75 → **77.25** |
 
 **MEASURED.** Read the last column: the packed build has **more** instructions. It is not winning by
 doing less work.
 
-### 4.2.3 The decisive controlled pair
+(sec-the-decisive-controlled-pair)=
+### The decisive controlled pair
 
 Byte-identical source (copied to a different basename, nothing else changed), one process, interleaved,
 `n = 60` launches, `warm = 5`, output verified **bitwise equal on device before any timing**:
@@ -313,7 +322,8 @@ The faster build executes **7.5 % MORE instructions** and is **19.2 % faster**. 
 the **bundle** ratio to **0.2 %**, and is **opposite in sign** to the instruction ratio. **Time is
 charged per bundle.** **MEASURED.**
 
-### 4.2.4 The win on the shipped kernel, and where the flag goes
+(sec-the-win-on-the-shipped-kernel-and-where-the-flag-goes)=
+### The win on the shipped kernel, and where the flag goes
 
 **Measured on the production fp4 decode kernel** — in-process interleaved pair, `n = 60`, `warm = 5`,
 **3/3 repetitions identical**, bit-exact:
@@ -354,7 +364,8 @@ CCC_OVERRIDE_OPTIONS="+-mllvm +--pre-RA-sched=vliw-td" bash build.sh
 `GC_KERNEL_PATH` — so these `build.sh` files are the only place a TPC flag can be injected.
 **MEASURED.**
 
-### 4.2.5 Safety, and two traps
+(sec-safety-and-two-traps)=
+### Safety, and two traps
 
 **Bit-exactness, widened.** The flag was validated across **14 distinct kernel source revisions**,
 each built twice from byte-identical sources and compared **on device**. They appear in **22
@@ -390,7 +401,8 @@ reaches **only the kernels we compile**; every **stock** TPC kernel is prebuilt 
 **untouched**. The model-level win is bounded by our custom ops' share of TPC time. **MEASURED /
 structural.**
 
-### 4.2.6 Which schedulers pack — and the maintenance hazard
+(sec-which-schedulers-pack-and-the-maintenance-hazard)=
+### Which schedulers pack — and the maintenance hazard
 
 * **The packed set is `{vliw-td, fast, linearize}`** — 3 of the 7 available. **`list-ilp` does NOT
   pack** on any of the three sources tested (it lands on the default's bundle count), and **`fast` ≡
@@ -406,7 +418,8 @@ structural.**
   **loud, not silent**: an unknown `-mllvm` option is rejected and `tpc-clang` fails the build — so the
   pin is real, but a stale build cannot pass unnoticed.
 
-### 4.2.7 Headroom — and the 4× that was never there
+(sec-headroom-and-the-4-that-was-never-there)=
+### Headroom — and the 4× that was never there
 
 | kernel | bundles/iter | **arithmetic floor** | vs floor |
 |---|---:|---:|---:|
@@ -424,18 +437,19 @@ vector chain should be re-scheduled before it is believed to be at a ceiling.** 
 
 > **Cross-reference.** This is why chapter 3's caveat about the fp4 clamp's marginal cost — "the chain
 > story explains it, but register pressure or a VLIW bundling change would explain it equally"
-> ([§3.4.5](03-porting.md)) — now has a cheap control: count **bundles** in both builds. If the bundle
+> ({numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`) — now has a cheap control: count **bundles** in both builds. If the bundle
 > count moves with the added instructions, the cost is a scheduling effect; if it does not, it is a
 > chain effect.
 
-### 4.2.8 How many TPCs does a node get? — `WE` is derived, not chosen
+(sec-how-many-tpcs-does-a-node-get-we-is-derived-not-chosen)=
+### How many TPCs does a node get? — `WE` is derived, not chosen
 
-The model in §4.2.1 is **per TPC**, so its last term is the split: how many TPCs the node runs on —
+The model in {numref}`sec-the-device-retires-one-bundle-per-cycle` is **per TPC**, so its last term is the split: how many TPCs the node runs on —
 `WE`, the `tpc_working_engines` field. **It is computed exactly, and it is predictable on the host
 with no device. MEASURED: 1,579 device-measured `WE` values, 0 wrong** — and, independently, the
 field equals the trace's own `tid` count in **14 of 14** dumped shapes. **Observed values over ~55
 swept shapes are 4, 16, 22 and 24: "24 TPCs per launch" is shape-dependent, not a machine constant.**
-Read `tpc_working_engines` out of the dump ([§2.10](02-regions.md)) before believing a kernel uses
+Read `tpc_working_engines` out of the dump ({numref}`sec-the-instrument-dumppostgraphs`) before believing a kernel uses
 all 24.
 
 **The input is the index-space grid, in the graph compiler's own dim order — and the GC's dim 0 is the
@@ -495,17 +509,18 @@ control found.
 > (23 rows, x = 2.91–85.33 points/TPC, slope 75.124 ns/pt/TPC, R² 0.99825). It coincides with the
 > `1.80` residue **only because at `U=4` the bundle model is nearly right** — its slope 75.1 ns/pt
 > against the model's 69.45, a factor of 1.08. At `U = 1/16/64` the model's own slope grows with the
-> body (§4.2.10), so those three are complements, not three more measurements of one quantity.
+> body ({numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear`), so those three are complements, not three more measurements of one quantity.
 > **Do not quote the four as a measured curve.** **MEASURED** *(the re-derivation; the four residues
 > themselves are **inherited from the source report's prose**).* The per-launch term is now measured
-> directly, and it is a **bundle law** — §4.2.10.
+> directly, and it is a **bundle law** — {numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear`.
 
 *Artifact: `Archive/by-date/2026-10-13/we-rule/` — `REPORT.md` §2, and `we_model.py`, which predicts
 `WE` for any shape with no device.*
 
-### 4.2.9 How long does a node take? — the index space is the work-division unit
+(sec-how-long-does-a-node-take-the-index-space-is-the-work-divisi)=
+### How long does a node take? — the index space is the work-division unit
 
-§4.2.8 says how many TPCs a node gets. This is the other half of the same model: **what a node's time
+{numref}`sec-how-many-tpcs-does-a-node-get-we-is-derived-not-chosen` says how many TPCs a node gets. This is the other half of the same model: **what a node's time
 is denominated in.** It is the **index-space point** — not the byte, and not the tensor.
 
 The graph compiler builds a 5-D index space for every TPC node (`indexSpaceGeometry`) and hands each
@@ -542,7 +557,7 @@ slope × 24   = 71.60 ns per point per TPC     (bundle model 125 × 0.5556 = 69.
 `P` — one kernel event per TPC per launch, even at 5,461 points per TPC — and the spread of per-TPC
 durations collapses from 31.8 % at `P = 512` to **0.33 %** at `P = 131072`, in step with the point's
 shrinking share of the slice. The measured slope sits **3.1 %** above the bundle model's 69.45 ns —
-the same small memory-system residual the co-issue study found (§4.1.2), and the reason the `copy`
+the same small memory-system residual the co-issue study found ({numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`), and the reason the `copy`
 control below does not follow this law at all. **MEASURED.**
 
 **And the access pattern's `a` is a first-class knob, not cosmetics.** Same kernel binary, same 16 MB
@@ -558,24 +573,25 @@ as a control, which is correct practice, but the value is part of the result.)*
   (2 loads + 1 store, 2.75 bundles/iteration) at the same shapes goes `P = 1` → 0.642 µs and
   `P = 2048` → 1.360 µs, i.e. **28,438 → 23.0 ns per point per TPC** (a `span`-based rate — the two µs
   figures beside it are `dur_med`) against a 6.11 ns prediction: it sits on the memory floor instead.
-  That is §4.1.2's `MAX` structure, not a failure of this one.
+  That is {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`'s `MAX` structure, not a failure of this one.
 * **At small `P` you are measuring the fixed term, not the kernel — and the row the sweep labels
   `P = 1` is not one point.** That row is shape `(256, 4)`, whose real index-space grid is
   `[ceil(4/256), ceil(256/4)] = [1, 64]`: **64 points over 22 TPCs**, whose work term is **~0.2 µs** on
   top of a **1.8 µs** residue — measured `dur_med` **2.0 µs**. *(So it is not the 30× model error a
   literal `1 point × 125 bundles × 0.556 ns = 0.07 µs` would suggest; the same relabelling applies to
   the sweep's `P = 96` row, which is really 128 points. Artifact: `Archive/by-date/2026-10-13/we-rule/`
-  — `REPORT.md` §3-Q6 and §4 correction 1.)* The fixed term is itself **not constant** — §4.2.10
-  measures it directly as a **sublinear function of the emitted bundle count**, and §4.2.8's ⚠ note
+  — `REPORT.md` §3-Q6 and §4 correction 1.)* The fixed term is itself **not constant** — {numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear`
+  measures it directly as a **sublinear function of the emitted bundle count**, and {numref}`sec-how-many-tpcs-does-a-node-get-we-is-derived-not-chosen`'s ⚠ note
   records that the four residue figures it used to carry are **bundle-model complements, not
   measurements**. Any small-shape microbenchmark on this machine is measuring that residue.
 
 *Artifact: `Archive/by-date/2026-10-13/tpc-wave/` — `REPORT.md` §2 and §5, `json/psweep_dep.json`,
 `json/roi_sweep.json`, `json/confirm.json`, `json/drive.json`.*
 
-### 4.2.10 The per-launch term is a bundle law — and it is SUBLINEAR
+(sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear)=
+### The per-launch term is a bundle law — and it is SUBLINEAR
 
-§4.2.9's model has a fixed term `a` that was previously only bounded. It is now measured directly:
+{numref}`sec-how-long-does-a-node-take-the-index-space-is-the-work-divisi`'s model has a fixed term `a` that was previously only bounded. It is now measured directly:
 **the per-launch intercept is a function of the kernel's emitted bundle count**, and that function is
 **sublinear**.
 
@@ -603,7 +619,7 @@ note: the regression is over **65 arm-level intercepts**, each itself fitted ove
 sweep. The 425 points are the campaign's size, not the regression's.)*
 
 **The causal variable is the bundle count, not the instruction count.** Fifteen **matched pairs** —
-*byte-identical source* built twice, once with `-mllvm --pre-RA-sched=vliw-td` (§4.2.5) — separate
+*byte-identical source* built twice, once with `-mllvm --pre-RA-sched=vliw-td` ({numref}`sec-safety-and-two-traps`) — separate
 the two, because **`WE` is identical within every pair** (verified 24/24, 22/22, 16/16), so the grid,
 the point count and the work distribution are held fixed and only the code size moves:
 
@@ -625,7 +641,7 @@ straight-line bodies it already packs — the intercept moves by **0.1 % and 0.5
 single case is `dep8_U8`: **270** bundles and 133 slots at
 `a = 3.1316 µs` against `vtdep8_U8`'s **145** bundles and **142** slots at `a = 2.2742 µs` — **more**
 slots, **fewer** bundles, **1.377× lower**. **MEASURED.** *(Artifact:
-`Archive/by-date/2026-10-13/tpc-launch-cost-vs-codesize/` — `REPORT.md` §1.4, `logs/extra.log` §A,
+`Archive/by-date/2026-10-13/tpc-launch-cost-vs-codesize/` — `REPORT.md` {numref}`sec-the-compilation-model-static-shapes-specialized-integers`, `logs/extra.log` §A,
 `json/verdict_span.json`.)*
 
 > **The cause of the code-size dependence is UNKNOWN.** I-fetch, I-cache, loop setup, prologue cost
@@ -634,7 +650,7 @@ slots, **fewer** bundles, **1.377× lower**. **MEASURED.** *(Artifact:
 > guessed. **UNKNOWN.**
 >
 > **One of those candidates now has a bound, and it does not close the question.** The TPC has a
-> **64 KiB instruction cache** per core ([§1.5](01-basics.md), source read). The measured bodies span
+> **64 KiB instruction cache** per core ({numref}`sec-memory`, source read). The measured bodies span
 > **61 → 3,984 bundles**, which at the ~22 B/bundle this chapter measures is roughly **1.3 → 88 KB**
 > of code — so the largest arms **exceed** a 64 KiB i-cache while the small ones sit comfortably
 > inside it. That makes I-cache misses *possible* for the big bodies; it does not explain a smooth
@@ -673,7 +689,7 @@ mixed-op stages at `U = 2` compiles to **147** bundles and fits `a = 1.7715 µs`
 own geometry (5.8 points/TPC) its measured span is **1.9131 µs**, which the plan's floor arithmetic —
 `floor = 0.1260 + 0.043 × i + 0.0044 ms/step`, where `i` is the per-launch term in µs and `0.1260` is
 R1's fp8 weight read — turns into a **0.2127 ms/step** floor over 43 layer-launches: **46.2×** against
-the port's **9.8171 ms/step** attention span (§3.6.5). *(Note it is **not** `43 × 1.9131 µs =
+the port's **9.8171 ms/step** attention span ({numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`). *(Note it is **not** `43 × 1.9131 µs =
 0.0823 ms`: the 43 launches contribute only the `0.043 × i` term, `0.0823` of the `0.2127`.)* *(The
 plan has since **corrected the handoff term** — `0.0044` was `43 × 2.482 ÷ 24` under the retracted
 `C_max = 24`, and `0.0213` is the corrected term — so **`0.2324 ms/step` / 42.2× governs** and
@@ -685,9 +701,11 @@ the plan's three candidate floors (0.2155 / 0.3076 / 0.8356 ms/step) are three *
 
 ---
 
-## 4.3 Vector registers and dtype rules
+(sec-vector-registers-and-dtype-rules)=
+## Vector registers and dtype rules
 
-### 4.3.1 One register, 256 bytes — one native lane width per element size
+(sec-one-register-256-bytes-one-native-lane-width-per-element-siz)=
+### One register, 256 bytes — one native lane width per element size
 
 A TPC **vector register is 256 bytes**, and there is exactly **one** native lane count per element size:
 
@@ -700,9 +718,10 @@ A TPC **vector register is 256 bytes**, and there is exactly **one** native lane
 **MEASURED.** There are **no** 128- or 64-lane variants of the 8-bit ops and no 32-lane variants of the
 16-bit ops — `v_i8_*` is always a 256-lane type. **The register is also the machine's SIMD width, and
 there is no narrower lockstep unit below it**: a 256-lane `i8` op and a 64-lane `f32` op with the same
-instruction count cost the same, because each consumes one whole register (§4.1.4).
+instruction count cost the same, because each consumes one whole register ({numref}`sec-there-is-no-fourth-level-no-wave-no-warp-no-occupancy`).
 
-### 4.3.2 Cost is per **register**, not per element
+(sec-cost-is-per-register-not-per-element)=
+### Cost is per **register**, not per element
 
 Nine element types were timed on an identical skeleton (2 loads + 1 store per iteration, one 256-byte
 vector on the contiguous dim, `#pragma unroll 4`), the **same shape in bytes**, the same process, the
@@ -730,7 +749,8 @@ Per-element cost at K=8 (span ÷ iterations/TPC ÷ lanes):
 memory-bound. Quoting the per-instruction ratio instead would say "int8 buys nothing"; the per-element
 ratio says "int8 buys 4×". Both are true and only the second is useful.*
 
-### 4.3.3 fp8: a first-class **non-arithmetic** citizen, a second-class adder
+(sec-fp8-a-first-class-non-arithmetic-citizen-a-second-class-adde)=
+### fp8: a first-class **non-arithmetic** citizen, a second-class adder
 
 * **fp8 has a real native vector ALU for the non-arithmetic half.** `max`, `min`, `and`, `or`, `xor`,
   `sel_geq`, `cmp_*`, `brev`, `popcount`, `find_first`, `extract_exp` all lower to **one 256-lane fp8
@@ -751,7 +771,8 @@ ratio says "int8 buys 4×". Both are true and only the second is useful.*
   calling them with `_Float8_143 × 256` is a hard compile error. The working spelling for an fp8 add is
   the **C `+` operator** on the fp8 vector type. **MEASURED.**
 
-### 4.3.4 Source form: two spellings, one listing — and a folding hazard
+(sec-source-form-two-spellings-one-listing-and-a-folding-hazard)=
+### Source form: two spellings, one listing — and a folding hazard
 
 * **`v_<dt>_<op>_b(a, b)` and the plain C operator emit byte-identical listings.** Use either.
 * **A lane-wise scalar loop does not compile at all** — element access on a vector type is a hard error
@@ -780,7 +801,8 @@ but not for f32; `and` chains fold for every dtype. This is why a listing must b
 z = v_<dt>_sel_geq_<dt>_b(z, x, y, z);   /* (z >= x) ? y : z -- non-linear, cannot fold */
 ```
 
-### 4.3.5 Structuring: independent work goes **inside** the body
+(sec-structuring-independent-work-goes-inside-the-body)=
+### Structuring: independent work goes **inside** the body
 
 * **4-way ILP inside the body is worth 1.47× at *identical* instruction count.** Two kernels with the
   same dtype, shape, non-NOP count (11) and process, differing only in dependency structure: `dep7`
@@ -795,7 +817,8 @@ z = v_<dt>_sel_geq_<dt>_b(z, x, y, z);   /* (z >= x) ? y : z -- non-linear, cann
   **Independent work must be exposed *within* the loop body, not across unrolled iterations.**
   **MEASURED.**
 
-### 4.3.6 Pack / unpack
+(sec-pack-unpack)=
+### Pack / unpack
 
 * `pack.i8` and `unpack.i8` are **one instruction per 256-byte vector** each.
 * A `pack` → 8-op ALU → `unpack` body costs **+3 instructions (+25 %)** and **+23.3 % time**
@@ -810,7 +833,8 @@ z = v_<dt>_sel_geq_<dt>_b(z, x, y, z);   /* (z >= x) ? y : z -- non-linear, cann
 
 ---
 
-## 4.4 `shuffle.i8` — a correction, recorded with its calibration
+(sec-shuffle-i8-a-correction-recorded-with-its-calibration)=
+## `shuffle.i8` — a correction, recorded with its calibration
 
 This is the chapter's **correction** entry, written the way a correction should be: what was claimed,
 what was measured, what is now **refuted**, and what is still **open**.
@@ -837,9 +861,9 @@ the `income` operand" and "the instruction writes zero" are indistinguishable in
 measured. The `= income` reading is the vendor header's *documented* semantics, not a device result.
 *(Both source artifacts say so in as many words. The probe's own report, under "what I could not
 determine": "`income` vs a literal zero: `income = BCAST(0)`, so … are indistinguishable in my probe" —
-`Archive/by-date/2026-10-12/lut-build/` `REPORT.md` §5.6. And the report that first published the rule,
+`Archive/by-date/2026-10-12/lut-build/` `REPORT.md` {numref}`sec-collect`. And the report that first published the rule,
 in its own list of what stays open: "`income` vs a literal zero was not separated (`income` was
-`BCAST(0)` in the probe)" — `Archive/by-date/2026-10-12/tpc-isa-inventory/` `REPORT.md` §3.1.)*
+`BCAST(0)` in the probe)" — `Archive/by-date/2026-10-12/tpc-isa-inventory/` `REPORT.md` {numref}`sec-prefill-and-decode-bind-on-different-resources`.)*
 
 i.e. it **permutes bytes only within each 4-byte-aligned group, and the source group is the
 destination lane's own**. The load-bearing evidence is an **impulse** test: with `a` zero except
@@ -882,7 +906,8 @@ price is the dtype-sweep study's, not the `lut` studies':** `vector-op-throughpu
 
 ---
 
-## 4.5 How to verify any of this yourself
+(sec-how-to-verify-any-of-this-yourself)=
+## How to verify any of this yourself
 
 Everything above comes out of a **listing**, and reading one is three steps.
 
@@ -893,8 +918,8 @@ Everything above comes out of a **listing**, and reading one is three steps.
 ```
 
 **2. Count *bundles*, not mnemonics.** The default listing's line count is `Σ_bundles max(real,1)`
-(§4.1.1), which is the bundle count to within the few bundles carrying ≥2 real instructions; multiply
-by `0.556 ns × iterations/TPC` (§4.2.1). To count bundles exactly, and to see the four slots
+({numref}`sec-intra-instruction-is-a-4-slot-vliw-bundle`), which is the bundle count to within the few bundles carrying ≥2 real instructions; multiply
+by `0.556 ns × iterations/TPC` ({numref}`sec-the-device-retires-one-bundle-per-cycle`). To count bundles exactly, and to see the four slots
 separately:
 
 ```bash
@@ -929,7 +954,7 @@ as an `ld_tnsr …, 0x<id>` source or by fetching its base address, and **(e)** 
 iteration against the declared count (one load per element is the scalarisation signature). **(d) is
 the check that fails the dead kernel.** **MEASURED.**
 
-**And for builds, compare `.text`, never `.o` md5** (§4.2.5).
+**And for builds, compare `.text`, never `.o` md5** ({numref}`sec-safety-and-two-traps`).
 
 *(This chapter has no `examples/04-execution-model/`: the three steps above are the whole instrument,
 and they run against any TPC kernel you already have.)*
@@ -950,7 +975,8 @@ and they run against any TPC kernel you already have.)*
 
 ---
 
-## 4.6 What this chapter leaves UNKNOWN
+(sec-what-this-chapter-leaves-unknown-2)=
+## What this chapter leaves UNKNOWN
 
 Stated rather than omitted, per the manual's convention. Each entry says what would settle it.
 
@@ -958,23 +984,23 @@ Stated rather than omitted, per the manual's convention. Each entry says what wo
 |---|---|---|---|
 | 1 | **Whether 4 slots is architectural or a compiler maximum** | every one of 8,483 censused bundles has ≤4 real instructions and the compiler names exactly four slots — so 4 is *at least* the compiler's maximum; whether the silicon has a fifth resource (e.g. a second scalar pipe) is unchecked | a TPC disassembly, or a vendor statement |
 | 2 | **Why `{vliw-td, fast, linearize}` pack and the others do not** | open — `fast` ≡ `linearize` byte-for-byte is unexplained by their descriptions | compiler instrumentation (`-print-after`, a debug build) |
-| 3 | **The TPC clock in Hz** | **unobservable** on this build — no counter of any name. Every figure above is in ns; any cycle figure is **INFERRED**. A cross-check that inverts a measured duration at the assumed rate gives **0.577–0.603 ns/bundle** against §4.2.1's 0.5556 — but **inverting a duration by an assumed rate cannot validate the rate**, so this is **INDETERMINATE** and neither corroborates nor contradicts §4.2.1. **The clock stays UNKNOWN** | a newer/privileged `hl-smi`, or a firmware route |
+| 3 | **The TPC clock in Hz** | **unobservable** on this build — no counter of any name. Every figure above is in ns; any cycle figure is **INFERRED**. A cross-check that inverts a measured duration at the assumed rate gives **0.577–0.603 ns/bundle** against {numref}`sec-the-device-retires-one-bundle-per-cycle`'s 0.5556 — but **inverting a duration by an assumed rate cannot validate the rate**, so this is **INDETERMINATE** and neither corroborates nor contradicts {numref}`sec-the-device-retires-one-bundle-per-cycle`. **The clock stays UNKNOWN** | a newer/privileged `hl-smi`, or a firmware route |
 | 4 | **Whether `vliw-td` is safe for the whole model** | **NOT RUN** — bit-exact on 14 kernel bodies over the exhaustive domain plus four real shapes, but **no model run** | a model run with output comparison |
 | 5 | **`shuffle.i8`: ISA or lowering?** — and does it return the `income` **operand** or a literal zero? | **UNRESOLVED** — the bare-kernel control was **INCONCLUSIVE**, and the probe passed `income = BCAST(0)`, so it cannot separate "returns `income`" from "writes zero" | a probe with a purpose-built 1-D access pattern; **and a probe with a non-zero `income`** (one compile, one launch, read the disabled lanes back); the `_vb` predicate form is **not run** |
 | 6 | **Whether `--pre-RA-sched=vliw-td` survives a compiler/Synapse bump** | **UNKNOWN** — it is an LLVM hidden option with no vendor statement. The failure mode is loud (an unknown `-mllvm` option fails the build), so a stale build cannot pass unnoticed | a vendor statement, or the next compiler release |
-| 7 | **The exact fixed per-launch term** | it is **not a constant**: §4.2.10 measures it as a **sublinear function of the emitted bundle count** — `a = 0.6706 + 8.8911 ns × bundles` over 65 arms, R² 0.9766; `a = 0.0531 × bundles^0.736`. The **1.26–16.4 µs** range this row used to carry, "at one point per TPC", was a **bundle-model complement, not a measurement** (§4.2.8). The cross-arm fit and the per-kernel size fits still disagree on the marginal slot rate (0.580 vs 0.544 ns) at the ~6 % level. **What stays open is the *mechanism*** — item 12 | a fit that identifies the second-order term (outer-loop / first-touch), a clock that can be pinned, or a disassembly that names the per-TPC overhead |
+| 7 | **The exact fixed per-launch term** | it is **not a constant**: {numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear` measures it as a **sublinear function of the emitted bundle count** — `a = 0.6706 + 8.8911 ns × bundles` over 65 arms, R² 0.9766; `a = 0.0531 × bundles^0.736`. The **1.26–16.4 µs** range this row used to carry, "at one point per TPC", was a **bundle-model complement, not a measurement** ({numref}`sec-how-many-tpcs-does-a-node-get-we-is-derived-not-chosen`). The cross-arm fit and the per-kernel size fits still disagree on the marginal slot rate (0.580 vs 0.544 ns) at the ~6 % level. **What stays open is the *mechanism*** — item 12 | a fit that identifies the second-order term (outer-loop / first-touch), a clock that can be pinned, or a disassembly that names the per-TPC overhead |
 | 8 | **Whether the bundle win generalises in wall time to the other kernel families** | **NOT MEASURED** — bundle ratios exist for 12 more kernels (up to 1.84×); only the fp4 kernel was timed | time the `lutptr` / `lut` arms |
 | 9 | **The TPC ELF encoding** | no `tpc-objdump`/`llvm-objdump` in the image. `.text` bytes per bundle are 21.3–23.1 across seven kernels (~22), consistent with a fixed-width bundle word plus a variable-length immediate extension — but that is **INFERRED** from byte counts | a disassembler |
 | 10 | **Whether the *silicon* can host two TPC contexts** | **INFERRED: no — but only the scheduler was tested directly.** What is MEASURED is that the runtime never co-schedules two independent TPC nodes, both wanting all 24 TPCs (34,702 kernel events, 0 overlapping intervals on any `tid`); whether the hardware could interleave two SPU contexts if a runtime asked it to is not observable from Python, and we found no way to force a second task onto a TPC | a Synapse C++ recipe with two TPC nodes whose `tpc_working_engines` overlap — the archived multi-node recipe harness (`Archive/by-date/2026-10-11/synapse_cpp/`) is the starting point. If it still serialises, "single-context" is a statement about the hardware; if it overlaps, about the GC's scheduler |
 | 11 | **The split pattern — is a TPC's index-space slice contiguous or strided?** | **UNKNOWN** — not observable from the trace, which gives per-TPC durations and not addresses | a kernel that writes its slice's first index-space offset into a per-TPC output element, then reads the 24 values back |
-| 12 | **Why the per-launch term scales with the emitted bundle count at all** | **UNKNOWN** — §4.2.10 measures the *relationship* (sublinear, exponent 0.736) and the *causal variable* (bundles, by 15 matched scheduler pairs with `WE` fixed), but **not** the mechanism. I-fetch, I-cache, loop setup, prologue cost and a per-bundle decode cost are all consistent with the data; none is tested | a counter or a disassembly that separates fetch from issue, or an arm that moves the bundle count at constant `.text` bytes |
+| 12 | **Why the per-launch term scales with the emitted bundle count at all** | **UNKNOWN** — {numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear` measures the *relationship* (sublinear, exponent 0.736) and the *causal variable* (bundles, by 15 matched scheduler pairs with `WE` fixed), but **not** the mechanism. I-fetch, I-cache, loop setup, prologue cost and a per-bundle decode cost are all consistent with the data; none is tested | a counter or a disassembly that separates fetch from issue, or an arm that moves the bundle count at constant `.text` bytes |
 
 ---
 
 ## What to carry forward
 
 1. **Three concurrency levels, three units** — the VLIW bundle (intra-instruction), the TPC's async
-   memory drain (intra-TPC), the recipe (inter-node, [§2.2](02-regions.md)).
+   memory drain (intra-TPC), the recipe (inter-node, {numref}`sec-the-four-condition-overlap-law`).
 2. **The cost currency is the bundle, not the instruction.** `t ≈ bundles × 0.556 ns`; the default
    listing prints one line per real instruction, plus one `NOP` line per empty bundle.
 3. **The shipping scheduler is `source` and packs ~1 instruction per bundle.**
@@ -1012,7 +1038,7 @@ Stated rather than omitted, per the manual's convention. Each entry says what wo
 |---|---|
 | the 4-slot bundle, the listing identity, the 1-bundle/cycle model, the scheduler lever, the decisive pair | `Archive/by-date/2026-10-12/tpc-coissue/` (`REPORT.md`, `tools/vliw.py`, `tools/bundles.py`) |
 | the emitted-slot rate, the NOP-inclusive count, the *copy* arm's `5.954 µs` floor, the TPC-clock query absence | `Archive/by-date/2026-10-12/tpc-issue-rate-ceiling/` (`tools/slots.py`) |
-| the `MAX(t_ALU, t_mem)` pipe-overlap model (the `t_ALU` fit, `t_mem = 15.334 µs`) | `Archive/by-date/2026-10-09/fp4_arith/` (`README.md` §1.6), re-fit in `Archive/by-date/2026-10-12/arith_review/` (`FINDINGS.md` §3); coefficients restated in `Archive/by-date/2026-10-12/tpc-coissue/` (`REPORT.md` §5) |
+| the `MAX(t_ALU, t_mem)` pipe-overlap model (the `t_ALU` fit, `t_mem = 15.334 µs`) | `Archive/by-date/2026-10-09/fp4_arith/` (`README.md` {numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`), re-fit in `Archive/by-date/2026-10-12/arith_review/` (`FINDINGS.md` §3); coefficients restated in `Archive/by-date/2026-10-12/tpc-coissue/` (`REPORT.md` §5) |
 | the nine-dtype sweep, widths, folding, ILP, pack/unpack, the operand-aware gate | `Archive/by-date/2026-10-12/vector-op-throughput/` (`tools/isa_gate.py`, `listings2/`) |
 | the `shuffle.i8` refutation, the constant-index rule, the `switches` sweep, the W1 22-instruction case | `Archive/by-date/2026-10-12/lut-build/` (`REPORT.md` §5) and `Archive/by-date/2026-10-12/lut-verify/` |
 | the `+6.08 µs` shuffle/`sel` price over the copy floor | `Archive/by-date/2026-10-12/vector-op-throughput/` (`REPORT.md` §Q4) |

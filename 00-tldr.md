@@ -1,4 +1,4 @@
-# Chapter 0 — TL;DR
+# TL;DR
 
 **Read this first, before writing or judging any HPU code.** A rulebook, not a summary — each rule
 points at the chapter that develops it. **If this file disagrees with a chapter, the chapter wins; fix
@@ -19,9 +19,9 @@ chapters. Workload-specific numbers are **[DSv4F]** (DeepSeek V4 Flash, TP4, one
 | **node** | one op in that graph, carrying a **placement** (`hpu_cluster` or `eager`) |
 | **eager placement** | an op the partitioner will not cluster; it runs outside every recipe. **Not** the same thing as eager *mode*. |
 | **lazy mode** | `PT_HPU_LAZY_MODE=1` — the legacy execution model: ops accumulate into an implicit graph closed at a mark-step. **Legacy; not the default; not a viable target.** |
-| **eager mode** | `PT_HPU_LAZY_MODE=0` — ops execute as issued; **each op still compiles to its own one-node recipe** (there is no region recipe). A reference point, never an option: N one-node recipes is N submissions and N program downloads. → *ch 6* |
+| **eager mode** | `PT_HPU_LAZY_MODE=0` — ops execute as issued; **each op still compiles to its own one-node recipe** (there is no region recipe). A reference point, never an option: N one-node recipes is N submissions and N program downloads. → *{doc}`06-fast-iteration`* |
 | **compiled mode** | `torch.compile(fn, backend="hpu_backend")` — **the only supported target.** Modern vLLM Gaudi is `torch.compile`-only. |
-| **recipe** | one compiled binary — **one per maximal contiguous run of clusterable nodes**. The region is partitioned *before* it becomes a recipe, so a `torch.compile` boundary is **not** a recipe boundary. → *ch 1 §1.3, ch 2 §2.2* |
+| **recipe** | one compiled binary — **one per maximal contiguous run of clusterable nodes**. The region is partitioned *before* it becomes a recipe, so a `torch.compile` boundary is **not** a recipe boundary. → *{numref}`sec-the-op-engine-map`, {numref}`sec-the-four-condition-overlap-law`* |
 | **submission** | one Synapse `Launch` — the only unit the scheduler co-schedules *within* |
 | **engine** | TPC (24 VLIW cores) · MME (4 matmul) · DMA (8 tids = 4 cores × 2 lanes, 5 carrying HBM↔SRAM traffic) — read the dump's `engine` field; **never infer from an op name** |
 | **bundle** | a VLIW issue group of ≤4 slots inside one TPC — **the TPC cost unit**; unrelated to a dump's `bundle_index` |
@@ -33,7 +33,7 @@ An `eager`-placed node runs **outside** every recipe, splits the recipe run, and
 
 **The default is non-lazy.** The shipped bridge disables autoload only when `PT_HPU_LAZY_MODE=1`, and
 the vendor comment claiming "the default mode is lazy" is **stale** — an instance of the "stale claim
-to watch for" pattern below. The citations and the layer analysis are in *ch 8*.
+to watch for" pattern below. The citations and the layer analysis are in *{doc}`08-compilation`*.
 
 ---
 
@@ -41,10 +41,10 @@ to watch for" pattern below. The citations and the layer analysis are in *ch 8*.
 
 1. **Everything you can ship is statically compiled — there are no dynamic shapes.** A `dynamic=True`
    request is forced to static compilation; every new shape is a new program. Design a fixed shape set.
-   → *ch 1 §1.4* — and read the layer: a **bridge** policy (**ASSUMED (vendor)** as a mechanism,
+   → *{numref}`sec-the-compilation-model-static-shapes-specialized-integers`* — and read the layer: a **bridge** policy (**ASSUMED (vendor)** as a mechanism,
    MEASURED as a recipe count), not a device limit. At the **Synapse** level a recipe can be declared
    size-parametric (`DATA_TENSOR_DYNAMIC` with a declared bound: exact inside it, rejected outside);
-   nothing below Synapse is known — **hardware UNKNOWN**. → *ch 8 §8.9*.
+   nothing below Synapse is known — **hardware UNKNOWN**. → *{numref}`sec-where-each-constraint-lives`*.
    [Residency note](notes/recipe-residency-and-memory-budget.md) §9.
 2. **Integers: a Python `int` joins the guard set — and an escape hatch exists.** The first value is
    baked as a constant; the second distinct value recompiles to a graph that takes the int as a symbolic
@@ -53,17 +53,17 @@ to watch for" pattern below. The citations and the layer analysis are in *ch 8*.
    distinct integer. The unbounded case is a **cold process**, which re-bakes whatever value it meets
    first. A **0-d tensor** removes the program count entirely: the value becomes an input, not a
    literal, across processes too. Structural ints (`x[:n]`) cannot be escaped and grow with distinct
-   values. → *ch 1 §1.4, ch 8 §8.8*
+   values. → *{numref}`sec-the-compilation-model-static-shapes-specialized-integers`, {numref}`sec-why-a-new-shape-or-a-new-int-is-a-new-program-and-where-that`*
 3. **The graph count multiplies: O(layers × constants × buckets) by construction, not by bug.** Check a
    large count against this arithmetic before treating it as a defect; a coalesced region spanning G
-   layers still needs G graphs if it guards on per-layer ints. → *ch 1 §1.4, ch 2 §2.5*
+   layers still needs G graphs if it guards on per-layer ints. → *{numref}`sec-the-compilation-model-static-shapes-specialized-integers`, {numref}`sec-region-strategy-breaks-coalescing-and-the-specialization-cou`*
 4. **A graph break costs twice** — it destroys in-submission overlap *and* adds host launch/sync traffic.
    The overlap loss is the big charge; the host charge is a fraction of the host tail, not the lever.
-   → *ch 2 §2.5*
+   → *{numref}`sec-region-strategy-breaks-coalescing-and-the-specialization-cou`*
 5. **Prefer fewer, larger regions — necessary, not sufficient.** Verify after any coalescing change:
    **submissions** (a region still compiles to several recipes if any node is not clusterable) and the
    **specialization count** (it does not fall while the int guards remain). Coalescing alone has measured
-   *moved no operational count*. → *ch 2 §2.5*
+   *moved no operational count*. → *{numref}`sec-region-strategy-breaks-coalescing-and-the-specialization-cou`*
 
 ---
 
@@ -73,7 +73,7 @@ to watch for" pattern below. The citations and the layer analysis are in *ch 8*.
 on the run corpus); summed device work exceeds `merged` by an order of magnitude on a decode step. Two
 levels: **union within a recipe, sum across recipes** — recipes are serial, so per-recipe unions
 partition the step exactly. A union is an occupancy, not a removal price: **removing work frees its
-leave-one-out, routinely far smaller than the removed family's own union.** → *ch 2 §2.9 rule 1, ch 3 §3.6*
+leave-one-out, routinely far smaller than the removed family's own union.** → *{numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 1, {numref}`sec-what-actually-bounds-a-decode-step`*
 
 ## The one stale claim to watch for
 
@@ -81,7 +81,7 @@ leave-one-out, routinely far smaller than the removed family's own union.** → 
 device-occupancy-bound and the lever is the union.** The occupancy model beats the launch model by ~2
 orders of magnitude in residual; the launch model's per-run coefficient varies by 171 % of its own mean.
 Removing a third of kernel time once left the wall flat. If you inherit a launch-bound claim, test it:
-hold launches, op counts and recipes fixed and change only device time. → *ch 2 §2.5.5*
+hold launches, op counts and recipes fixed and change only device time. → *{numref}`sec-the-launch-vs-occupancy-question-resolved-and-why-the-host-c`*
 
 ---
 
@@ -91,17 +91,17 @@ hold launches, op counts and recipes fixed and change only device time. → *ch 
   compiles after warmup** (count `compileGraph` events — the Synapse level, not dynamo's). A rising
   specialization count in steady state is cache-limit thrash; a count growing with steps is a per-call
   recompile. Track standing metrics on every change: specialization count, submissions, syncs, wall,
-  `merged`. → *ch 2 §2.5, ch 3 §3.5/§3.10*
+  `merged`. → *{numref}`sec-region-strategy-breaks-coalescing-and-the-specialization-cou`, {numref}`sec-specialization-and-graph-count-what-it-means-for-a-deep-mode`/{numref}`sec-the-porting-checklist`*
 - **Tensor data stays on the device — no D2H/H2D mid-computation, not even a little.** A `.item()` is a
   graph break; `x.cpu().to('hpu')` round-trips bytes *and* splits the recipe. An arm allocating fresh
   outputs every step is paced by the host allocator and looks host-bound — reuse buffers.
-  → *ch 1 §1.4, ch 2 §2.9 rule 7*
+  → *{numref}`sec-the-compilation-model-static-shapes-specialized-integers`, {numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 7*
 - **Graph breaks and extra syncs are the structural cost to avoid** — but price them in `merged`, and
   weigh a break first against the overlap it destroys.
 
 ---
 
-## The overlap law → *ch 2 §2.2*
+## The overlap law → *{numref}`sec-the-four-condition-overlap-law`*
 
 Cross-engine overlap exists **iff all four hold** (missing any of the first three gives exactly
 `CROSS = 0.0000`): **(1)** the whole group in **one submission** (`Launch`/step == 1, same
@@ -113,18 +113,18 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
   placed `eager` and splits the run. Ops in the **`custom_op` namespace short-circuit** the validator
   and cluster regardless; to co-schedule a hand-written TPC kernel, register it in the *existing*
   `custom_op` library, keep its body edge-free to the other branches, duration-match, and **verify
-  placement** (`PRE_PARTITIONER` pass + trace) — never infer from the namespace. → *§2.3–2.4*
+  placement** (`PRE_PARTITIONER` pass + trace) — never infer from the namespace. → *{numref}`sec-customness-is-not-the-discriminator-and-this-trap-is-worth-a`–2.4*
 - **Two HPU streams buy exactly zero overlap** — measured device-bound. Do not design around streams.
-  → *§2.12, ch 3 §3.8*
+  → *{numref}`sec-what-this-chapter-does-not-establish`, {numref}`sec-the-dead-end-register`*
 - **MME ∥ TPC overlaps well; TPC ∥ DMA barely at all** — a shared-bottleneck effect, not dispatch order.
-  → *§2.6*
+  → *{numref}`sec-the-max-rule-and-the-precondition-that-makes-it-true`*
 - **Control the co-tenant.** A rate measured with an uncontrolled co-resident engine is a property of
   that recipe context, not the hardware; the inflation is large and routine. Measure solo, then in
-  context. → *§2.7*
+  context. → *{numref}`sec-the-co-residency-effect-the-most-useful-worked-example-in-th`*
 
 ---
 
-## Hardware pocket card → *ch 1*
+## Hardware pocket card → *{doc}`01-basics`*
 
 - **Engines:** 24 TPC (elementwise/reduce/gather/casts/softmax/custom kernels) · 4 MME (matmul only) ·
   8 DMA tids, 5 carrying HBM↔SRAM traffic — **one transfer at a time per lane, lanes chosen per-transfer
@@ -147,11 +147,11 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
   reference.
 - **Markers are not execution windows.** Only the TPC marker is a true start→halt span; MME and DMA
   markers self-overlap heavily — build every duration as a per-node merged union, labelled with Synapse's
-  own `args["HW event name"]`, never a name heuristic. → *ch 1 §1.8, ch 2 §2.9 rules 2–3*
+  own `args["HW event name"]`, never a name heuristic. → *{numref}`sec-markers-and-what-a-duration-actually-means`, {numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rules 2–3*
 
 ---
 
-## Writing a TPC kernel → *ch 4 (the model), ch 9 (the workflow)*
+## Writing a TPC kernel → *{doc}`04-execution-model` (the model), {doc}`09-tpc-kernels` (the workflow)*
 
 - **The cost currency is the VLIW bundle, not the instruction** — the device retires ~one bundle per
   cycle (~0.556 ns at 1.8 GHz); one vector slot per bundle, so the floor is the vector-op count. Count
@@ -178,11 +178,11 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
   it. An **enabled** disk recipe cache cannot coexist with that list — the bridge's own env-flag
   validation rejects it as "not a regular file" — and that cache's key is a **constant**, so a rebuilt
   kernel is served the *stale* recipe. Gate bit-exactly on a value that is not 0 or 1, and prove the
-  gate fails. → *ch 9*
+  gate fails. → *{doc}`09-tpc-kernels`*
 
 ---
 
-## Quantization landmines → *ch 3 §3.4*
+## Quantization landmines → *{numref}`sec-quantization-formats-and-their-hazards`*
 
 - **Device fp8 is `e4m3fn` codes, bias 7 (the default; the bias is selectable per op and is part of the
   operand contract), max finite 240.** Bytes `0x78–0x7E` / `0xF8–0xFE` decode to ±inf/NaN — poison,
@@ -206,33 +206,33 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
 
 ---
 
-## Porting doctrine → *ch 3*
+## Porting doctrine → *{doc}`03-porting`*
 
 - **Prefill and decode bind on different resources, and the doctrine inverts.** Decode at bs=1 is
   **weight-read bound**: compute the byte floor from the config and checkpoint headers — *not* from a
   trace — and check the largest term before optimising (in our port attention projections, not the MoE,
-  are largest). → *§3.1*
+  are largest). → *{numref}`sec-prefill-and-decode-bind-on-different-resources`*
 - **Rank spans by removable bytes, not milliseconds.** `traffic amplification = port bytes ÷ model
   bytes`; a span already at the bandwidth envelope has only traffic headroom, and a milliseconds-ranked
-  list hides exactly those spans. → *§3.1.4*
+  list hides exactly those spans. → *{numref}`sec-the-traffic-amplification-ratio-rank-spans-by-removable-byte`*
 - **Replace spans, not kernels** — pull the slow contiguous span out and write different code computing
   the same result; validate per step by ulp histogram (there is **no ulp-based criterion across an
   accumulation** — unfalsifiable; use paired-differential fidelity). A signature mismatch is evidence
-  about where you drew the boundary: widen the span. → *§3.0.1*
+  about where you drew the boundary: widen the span. → *{numref}`sec-the-method-replace-spans-not-kernels`*
 - **The MoE path is six materialising stages**, not four — the easy ones to miss are the scale gather and
   the `repeat_interleave` expand (a broadcast; even a stride-0 view materialises it).
 - **Batching a sparse model is a step function of the compiled bucket, ~flat in rows inside a bucket**
   (the routed-expert-union mechanism is refuted by direct test). Crossing a bucket is what costs.
-  → *§3.1.5*
+  → *{numref}`sec-batch-size-1-on-a-sparse-model-does-not-amortise-the-way-a-d`*
 - **Do not hide a mutation from the functionaliser.** A view-level ATen in-place write has a cheap
   compiled path; the same write inside an opaque op declaring `Tensor(a!)` on a large buffer materialises
-  whole-buffer copies under `torch.compile`. → *§3.6.6*
+  whole-buffer copies under `torch.compile`. → *{numref}`sec-an-in-place-write-costs-what-the-functionaliser-can-see-a-vi`*
 - **Read a harness's environment before quoting its numbers** — a harness that sets env flags measures a
-  configuration, not the product. → *§3.10*
+  configuration, not the product. → *{numref}`sec-the-porting-checklist`*
 
 ---
 
-## Profiling: identity is a run-time decision → *ch 5*
+## Profiling: identity is a run-time decision → *{doc}`05-profiling`*
 
 - **Set `TORCH_TRACE` and `DUMP_POST_GRAPHS` before the run** (plus a cold recipe cache — a warm cache
   yields an empty dump; `mkdir -p` the directory; per-rank directories under TP). A trace without them
@@ -249,9 +249,9 @@ monitor wait; same-engine elementwise → fused, usually a win) — **(4)** at *
 - **Declare the clip** for every per-step figure, and **gate the arm before quoting it** (≥2 ops
   outstanding, ≥80 % device busy — otherwise INCONCLUSIVE, never a negative). **A zero count in a log is
   a claim about the instrument first** — check whether the emitter is env-gated before reading "never
-  happened". → *§5.7*
+  happened". → *{numref}`sec-four-traps-that-cost-runs`*
 
-## The iteration workflow → *ch 6*
+## The iteration workflow → *{doc}`06-fast-iteration`*
 
 A full model run costs minutes; a span harness costs seconds (~100×). **One attributed profile → pick a
 span at a recipe boundary → compute the floor and its binding regime first (bytes / FLOPs / launches),
@@ -268,14 +268,14 @@ union, op count, launch count and busy fraction together → confirm in situ onc
   *arbitrary* under dynamo. Thread tensors as graph arguments. A bit-exact gate on self-consistent
   inputs cannot detect this: the required case class is **same shape, different data**. The negative
   control must fail on the pre-fix code.
-- Eager is not a cheaper version of the compiled program — it is a different one (ch 6);
+- Eager is not a cheaper version of the compiled program — it is a different one ({doc}`06-fast-iteration`);
   a gate that never executes the compiled path cannot see that the compiled path exists. A confirmation
   that comes back flat is a result: the span was not on the critical path, or the change moved cost into
   the host term.
 
 ---
 
-## The SRAM → *ch 7*
+## The SRAM → *{doc}`07-sram`*
 
 **You cannot place a tensor in SRAM from your own code — placement is the graph compiler's decision.**
 `synDeviceMalloc` at an SRAM address returns `synSuccess` and hands back DRAM; a TPC kernel has 32-bit
@@ -304,7 +304,7 @@ fault the card asynchronously; `AuxTensor.sramAlloc` is a dead field.
 
 ---
 
-## Devices, pinning, processes → *ch 3 §3.7*
+## Devices, pinning, processes → *{numref}`sec-multi-device-pinning-and-concurrent-processes`*
 
 - **One card has four disagreeing numberings** (module id, `hl-smi` index, local torch index, display
   row). Reason and pin in **module ids**; a module is acquired **exclusively** — a pin set must be a
@@ -312,6 +312,8 @@ fault the card asynchronously; `AuxTensor.sramAlloc` is a dead field.
   lazily at acquire; settable after import but before the first HPU tensor); `torch.hpu.set_device(i)` as
   the first HPU call writes it. **`HABANA_VISIBLE_DEVICES` set inside a container is inert** — the
   container's device flags already chose the cards.
+- That previous point is important. Module id, module index, and the naming of the /dev nodes are not
+  nessiarily related at all. Seeing /dev/accel5 tells you *nothing* about module IDs or indices.
 - **No self-report API is reliable** (`current_device`, `tensor.device` all report 0); read the module-id
   env var. Unset = unpinned, not module 0.
 - Concurrency between HPU jobs perturbs timing little, but **stagger launches ~2 s** (simultaneous starts
@@ -323,7 +325,7 @@ fault the card asynchronously; `AuxTensor.sramAlloc` is a dead field.
 
 ---
 
-## Dead ends — do not re-walk these → *ch 3 §3.8*
+## Dead ends — do not re-walk these → *{numref}`sec-the-dead-end-register`*
 
 Two HPU streams for overlap · region coalescing alone · launch/sync/recipe counts as the lever ·
 "remove the `cat`" · pre-dequantizing experts at load (HBM-blocked) · re-expressing a fused kernel in
@@ -336,7 +338,7 @@ the default it must see.
 
 ---
 
-## Measurement discipline — the short list → *ch 2 §2.9*
+## Measurement discipline — the short list → *{numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that`*
 
 1. **Durations are unions; never sum event durations.** Recipe unions may be summed (recipes are serial);
    event durations may not. Sum per device, never across TP ranks.

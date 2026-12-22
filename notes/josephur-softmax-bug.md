@@ -1,3 +1,5 @@
+# Josephur softmax bug notes
+
 Josephur [COS],  — 3:24 PM
 Well they arent all done yet, most of them live in a text file I'm still working on the engine basics 😄
 Did you come across a bug in Intels v_exp_f32 ?

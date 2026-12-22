@@ -1,4 +1,4 @@
-# Chapter 6 — The fast iteration workflow
+# The fast iteration workflow
 
 **The loop this chapter describes is how optimisation actually gets done on this hardware.** A full
 run of a ported model costs minutes to hours; a span harness costs seconds. Everything else here
@@ -11,22 +11,23 @@ only argument this chapter needs.
 
 ---
 
-## 6.1 Why cutting at a recipe boundary works
+(sec-why-cutting-at-a-recipe-boundary-works)=
+## Why cutting at a recipe boundary works
 
 This is not a heuristic. It follows from three things this manual has already measured.
 
-1. **Device work across recipes is serial.** *"cross-recipe overlap is exactly zero"* (§3.6.4). The
+1. **Device work across recipes is serial.** *"cross-recipe overlap is exactly zero"* ({numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`). The
    scheduler co-schedules independent nodes **inside** one submission and does nothing across
-   submissions (§2.1). **The evidence is an identity, not a correlation**: the 110 per-recipe busy
+   submissions ({numref}`sec-the-objects-and-the-one-word-that-matters`). **The evidence is an identity, not a correlation**: the 110 per-recipe busy
    sets **partition `merged`** — 66.135 ms of per-recipe unions against `merged` = 66.1399, a 0.007 %
-   difference (§3.6.4, §2.9 rule 1). That identity is why a span's union can be *added* to the other
+   difference ({numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`, {numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 1). That identity is why a span's union can be *added* to the other
    recipes' unions to predict the step, even though summing **event** durations is illegal.
 2. **At a recipe boundary, a recipe's leave-one-out equals its union.** The manual's warning that
    "the union overstates what a removal buys, by 1.5–4.3×" is about cuts **inside** a recipe, where
    the rest of the recipe still occupies the time. Across a whole recipe there is nothing left to
    occupy it.
 3. **The wall tracks the union of device occupancy**, `wall = 21.724 + 0.996812 · merged`
-   (R² 0.999931, §3.6.1).
+   (R² 0.999931, {numref}`sec-the-two-term-relation`).
 
 Chain them and you get the licence for the whole workflow:
 
@@ -37,17 +38,18 @@ Chain them and you get the licence for the whole workflow:
 **It fails in exactly two places, and both are worth naming up front:**
 
 - **A cut inside a recipe.** The removal frees its leave-one-out, which is 23–66 % of the union on the
-  rows §3.6.4 measures. You will over-predict by up to 4×.
+  rows {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f` measures. You will over-predict by up to 4×.
 - **A change that alters the host cost per submission.** The `a = 21.7 ms` term is *outside* the span;
   a change that adds a submission, or a sync, can win on device and lose on the wall. This is the one
   thing the harness cannot see, and it is what step 6 is for.
 
-*(The slope `0.996812` is not validated out-of-sample and rests on one pair of runs — §3.6.2 caveat 1.
+*(The slope `0.996812` is not validated out-of-sample and rests on one pair of runs — {numref}`sec-the-caveats-and-they-are-the-point-of-this-section` caveat 1.
 Quote it with that. The proportionality is robust; the third digit is not.)*
 
 ---
 
-## 6.2 Step 1 — get one high-quality, fully attributed profile
+(sec-step-1-get-one-high-quality-fully-attributed-profile)=
+## Step 1 — get one high-quality, fully attributed profile
 
 Everything downstream depends on this, and it is chapter 5's job: `TORCH_TRACE` and
 `DUMP_POST_GRAPHS` set before the run, a cold recipe cache, CPU+HPU activity, and the profiled window
@@ -66,9 +68,10 @@ in steady state.
 — decode at batch size N, context length L, on the card count you actually run. Change any of those
 and the recipe set changes with it.
 
-### 6.2.1 The worked example's first span
+(sec-the-worked-example-s-first-span)=
+### The worked example's first span
 
-From the run behind §5.8.1 (`Qwen3.6-35B-A3B-FP8`, one card, decode):
+From the run behind {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed` (`Qwen3.6-35B-A3B-FP8`, one card, decode):
 
 | source line | engine union |
 |---|---|
@@ -79,9 +82,10 @@ From the run behind §5.8.1 (`Qwen3.6-35B-A3B-FP8`, one card, decode):
 The fused MoE is the first span by inspection: largest single contributor, its inputs are the
 routed-expert tensors, and at TP=1 it contains no collectives.
 
-### 6.2.2 That span's floor, declared before any rewrite
+(sec-that-span-s-floor-declared-before-any-rewrite)=
+### That span's floor, declared before any rewrite
 
-This is the §6.4 exercise done once, on real numbers, so the shape of it is concrete.
+This is the {numref}`sec-the-conceptual-task-an-optimal-rewrite-against-a-ceiling` exercise done once, on real numbers, so the shape of it is concrete.
 
 **The computation.** Per token, per layer: 8 of 256 routed experts, each 3 matrices of
 `[hidden 2048, moe_intermediate 512]`, plus one shared expert of the same shape; 40 layers.
@@ -98,8 +102,8 @@ This is the §6.4 exercise done once, on real numbers, so the shape of it is con
 
 | carrier | rate | floor |
 |---|---|---|
-| DMA engine, 16–64 MB band (§3.2.2) | 1,776 GB/s | **0.638 ms/token** |
-| TPC stream envelope (§3.1.1) | 2,147 GB/s | **0.527 ms/token** |
+| DMA engine, 16–64 MB band ({numref}`sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h`) | 1,776 GB/s | **0.638 ms/token** |
+| TPC stream envelope ({numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`) | 2,147 GB/s | **0.527 ms/token** |
 
 So the declared floor is **~0.53–0.64 ms per token**, and the compute term (0.005 ms) is irrelevant.
 Anything slower than that is not paying for arithmetic and not paying for the bytes it must move.
@@ -120,40 +124,41 @@ recipe is which before dividing.)*
 
 **So there is ~1.0 ms/step of headroom in this span, and the floor says where to look: bytes.** The
 plausible explanations are the ones this manual has already named — a static expert count read where
-fewer are routed (§3.1.1's over-read), bandwidth not reached at these tile sizes (§3.2.1's cliff), or
+fewer are routed ({numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`'s over-read), bandwidth not reached at these tile sizes ({numref}`sec-the-measured-curve-and-the-cliff`'s cliff), or
 scaffolding around the GEMMs (the prefill recipe of the same span carries 1,024 `MoeMultiplexer`
 nodes, 514 `ExpandDims` and 258 `Reshape`). **Which one it is has not been established** — that is the
-rewrite's job, and §6.3.1 says to look for exactly that scaffolding while choosing the span.
+rewrite's job, and {numref}`sec-look-for-removable-work-at-the-boundary-it-is-what-makes-a-s` says to look for exactly that scaffolding while choosing the span.
 
 **What this example does not yet have:** the rewrite. The floor is declared, the measured value is
 attributed, and the gap is quantified — but no rewrite has been attempted and no harness exists for
-this span. §6.11 records that as the open item.
+this span. {numref}`sec-what-this-chapter-does-not-establish-3` records that as the open item.
 
 ---
 
-## 6.3 Step 2 — pick a span
+(sec-step-2-pick-a-span)=
+## Step 2 — pick a span
 
 A span is a region of the computation with a boundary you can cut at. Five tests, and a span that
 fails any of them is not a span yet:
 
 | test | what it means in practice |
 |---|---|
-| **clear inputs and outputs** | every value the span **reads**, and every value it **writes** that a later step reads — **not the function signature**. See §6.5.1. |
+| **clear inputs and outputs** | every value the span **reads**, and every value it **writes** that a later step reads — **not the function signature**. See {numref}`sec-what-counts-as-an-input-and-an-output`. |
 | **replicable outputs** | same inputs → same outputs, so a correctness gate can compare them |
 | **timable alone** | it can run without the rest of the model — no dependency on state you cannot capture |
 | **harness-able in seconds** | seconds, not minutes. ~10 s is comfortable; a minute is arguable; more is a full run with extra steps |
 | **covers what it touches** | if the span contains a collective, the harness must run it — which means multi-card |
 
 **These five tests establish that a span is VALID. They do not establish that it is WORTH doing** —
-and a span can pass all five and still waste a day. §6.3.2 is the test for worth, and it is the one
+and a span can pass all five and still waste a day. {numref}`sec-how-big-should-a-span-be` is the test for worth, and it is the one
 that gets skipped.
 
 **Cut between recipes, and grow the range until you can.** The cut is the whole point: a boundary
-inside a recipe costs you up to 4× in over-prediction (§6.1). If the natural span ends mid-recipe,
+inside a recipe costs you up to 4× in over-prediction ({numref}`sec-why-cutting-at-a-recipe-boundary-works`). If the natural span ends mid-recipe,
 extend it to the recipe edge — take the neighbouring work in rather than cutting inside one.
 
 **Rank by the union column.** At recipe boundaries union ≈ leave-one-out, so the ranking in the
-profile is the ranking you want, and §3.6.4's "quote the LOO when you price" is satisfied by
+profile is the ranking you want, and {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`'s "quote the LOO when you price" is satisfied by
 construction.
 
 **Prefer spans with no collectives, for iteration speed.** A collective-free span harnesses in one
@@ -164,9 +169,10 @@ worth doing.
 
 **What "timable alone" does not require.** It does not require the span to be a pure function of its
 inputs. A span that reads a KV cache or a running state is fine — capture the state as part of the
-inputs (§6.5).
+inputs ({numref}`sec-step-3-capture-the-inputs-and-outputs`).
 
-### 6.3.1 Look for removable work at the boundary — it is what makes a span worth rewriting
+(sec-look-for-removable-work-at-the-boundary-it-is-what-makes-a-s)=
+### Look for removable work at the boundary — it is what makes a span worth rewriting
 
 While you are choosing the span, look at what sits **immediately around it**: a dtype conversion, a
 materialisation, a staging copy, a `cat`, a transpose-for-layout. Those are not just context — they
@@ -178,14 +184,14 @@ better target than one that is already clean.
 | tell | where it shows up | what a rewrite may be able to do |
 |---|---|---|
 | **a dtype conversion** | `_cast` / `_to_copy` nodes; a cast fused into a kernel prologue | keep the value in the dtype the consumer wants, or fold the conversion into the producer |
-| **a materialisation** | `cat`, `contiguous`, a `memcpy_dma` staging node, `num_of_ROIs` in the hundreds | produce the result in the layout the consumer reads, so the copy never exists (§3.6.5's KV slab is the canonical case) |
+| **a materialisation** | `cat`, `contiguous`, a `memcpy_dma` staging node, `num_of_ROIs` in the hundreds | produce the result in the layout the consumer reads, so the copy never exists ({numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`'s KV slab is the canonical case) |
 | **an avoidable transpose** | `DmaTranspose` / `transpose_dma` nodes | choose the producer's output layout |
-| **an eager-placed round trip** | `aten._to_copy` ×2 placed `eager`, which also splits the recipe (§2.2) | remove the host round trip entirely |
+| **an eager-placed round trip** | `aten._to_copy` ×2 placed `eager`, which also splits the recipe ({numref}`sec-the-four-condition-overlap-law`) | remove the host round trip entirely |
 | **a re-read of the same bytes** | the same tensor appearing as an input to several nodes | fuse, so it is read once |
 
 **Why this is worth a rule rather than a habit:** deleting work is the only kind of win that
 transfers unconditionally. A rewrite that removes a staging pass or a cast reduces the span's device
-union by construction, and by §6.1 that union reduction is a wall reduction. A rewrite that merely
+union by construction, and by {numref}`sec-why-cutting-at-a-recipe-boundary-works` that union reduction is a wall reduction. A rewrite that merely
 *moves* the same work around has to earn its win against the launch/overlap accounting — which is
 exactly where the manual's dead ends live.
 
@@ -195,7 +201,8 @@ before the materialisation — so the harness can express the rewrite that elimi
 taken only at the tight boundary bakes the avoidable work into the harness, and the best rewrite is
 then unavailable.
 
-### 6.3.2 How big should a span be
+(sec-how-big-should-a-span-be)=
+### How big should a span be
 
 > **As large as you can rewrite and still attribute a change, and as small as the harness's own noise
 > allows.**
@@ -210,7 +217,7 @@ every validity test — clean inputs, clean outputs, trivially timable — and i
 over:
 
 - **It is smaller than one synchronisation.** A host sync on this stack is on the order of **20 µs**
-  (§3.6.1's ~21.7 ms host constant spread over the ~1,048 syncs per step of §3.10 item 9 — an order
+  ({numref}`sec-the-two-term-relation`'s ~21.7 ms host constant spread over the ~1,048 syncs per step of {numref}`sec-the-porting-checklist` item 9 — an order
   of magnitude, not a measurement of one sync). A harness that syncs per iteration therefore spends
   more time syncing than computing.
 - **Even a large win in it moves nothing.** On the Qwen decode step the device union is **5.80
@@ -274,7 +281,8 @@ of something, because per-iteration noise averages out over the repetitions.
 
 ---
 
-### 6.3.3 When the span is on a batch path, audit the `== 1` gates first
+(sec-when-the-span-is-on-a-batch-path-audit-the-1-gates-first)=
+### When the span is on a batch path, audit the `== 1` gates first
 
 **The highest-yield structural finding in this workflow, and it is not a span at all.**
 
@@ -316,7 +324,8 @@ it?"**
 
 ---
 
-## 6.4 The conceptual task: an optimal rewrite against a ceiling
+(sec-the-conceptual-task-an-optimal-rewrite-against-a-ceiling)=
+## The conceptual task: an optimal rewrite against a ceiling
 
 Once the span is chosen, the job is **not** "make it faster". That has no target and no stopping
 condition. The job is:
@@ -332,27 +341,29 @@ these outputs from these inputs on this hardware* — constrained only by the co
 where the harness pays for itself: a from-scratch implementation can be dropped in and gated
 immediately, against the same captured bytes, in seconds.
 
-### 6.4.1 Compute the ceiling first, and name which term binds
+(sec-compute-the-ceiling-first-and-name-which-term-binds)=
+### Compute the ceiling first, and name which term binds
 
 The ceiling is not one number, it is one of three regimes, decided by the span's arithmetic
 intensity `AI = FLOPs / bytes`:
 
 | regime | test | what binds | what the rewrite must do |
 |---|---|---|---|
-| **bandwidth-bound** | `AI` below the machine's ridge point | bytes moved | **move fewer bytes** — fuse producer and consumer, stop materialising intermediates, keep tiles above the ~16 MB cliff (§3.2.1) |
+| **bandwidth-bound** | `AI` below the machine's ridge point | bytes moved | **move fewer bytes** — fuse producer and consumer, stop materialising intermediates, keep tiles above the ~16 MB cliff ({numref}`sec-the-measured-curve-and-the-cliff`) |
 | **compute-bound** | `AI` above the ridge | FLOPs at the MME rate | fewer FLOPs, or better tiling |
 | **launch-bound** | neither — the span is small | per-launch latency | fewer, larger ops |
 
-**§3.1.1 is the template for the calculation:** build the floor from the config and the checkpoint
+**{numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor` is the template for the calculation:** build the floor from the config and the checkpoint
 headers — bytes the span must move, FLOPs it must do — and see which term dominates. It is a
-pre-code exercise, not something read off a trace. §3.1.2 gives the FLOPs test, and the answer for
+pre-code exercise, not something read off a trace. {numref}`sec-the-flops-term-check-whether-it-binds-before-you-optimise-it` gives the FLOPs test, and the answer for
 decode is usually that FLOPs do not bind at all.
 
-**Getting the regime wrong sends you at the wrong lever**, which is the failure §3.6.4 documents: a
+**Getting the regime wrong sends you at the wrong lever**, which is the failure {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f` documents: a
 decomposition that ranked data movement first sent the port at DMA, when the same work later showed
 the DMA families were the ones the staging rewrite had already removed.
 
-### 6.4.2 State the floor with its assumptions
+(sec-state-the-floor-with-its-assumptions)=
+### State the floor with its assumptions
 
 A floor is a claim of the form: *this span must move X bytes and do Y FLOPs; at Z GB/s and W TFLOP/s
 that is T ms, provided …*.
@@ -360,28 +371,31 @@ that is T ms, provided …*.
 The provisions are load-bearing:
 
 - **which engine carries the bytes** — the TPC stream envelope (2,147 GB/s) is not the DMA engine's
-  (~1,776 GB/s in the 16–64 MB band, §3.2.2), and the two differ by ~17 %;
+  (~1,776 GB/s in the 16–64 MB band, {numref}`sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h`), and the two differ by ~17 %;
 - **which dtype** — the byte count is `elements × bytes_per_element`, and fp8/fp4 change it by 2–4×;
 - **which tile size** — below ~16 MB the GEMV cliff means you are paying launch, not bandwidth
-  (§3.2.1), and the floor is not the binding term at all;
+  ({numref}`sec-the-measured-curve-and-the-cliff`), and the floor is not the binding term at all;
 - **whether the bytes are actually read once** — a materialisation reads and writes the same payload
-  twice, so the *avoidable* byte count is larger than the necessary one (§6.3.1).
+  twice, so the *avoidable* byte count is larger than the necessary one ({numref}`sec-look-for-removable-work-at-the-boundary-it-is-what-makes-a-s`).
 
 **A floor without its assumptions is a wish.** And a floor computed from the wrong bytes is worse than
 no floor, because it will be believed — the trace carries no byte field at all, so every byte figure
-is a *population × per-event-size* model (§3.4.6), and the model can be wrong by a factor.
+is a *population × per-event-size* model ({numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`), and the model can be wrong by a factor.
 
-### 6.4.3 Declare it before the rewrite
+(sec-declare-it-before-the-rewrite)=
+### Declare it before the rewrite
 
-Write the ceiling down before you touch the code — same discipline as the correctness bound (§6.6). A
+Write the ceiling down before you touch the code — same discipline as the correctness bound ({numref}`sec-step-3b-build-the-correctness-gate`). A
 ceiling chosen after the fact is a description of what you achieved, and it will always be reached.
 
-### 6.4.4 Judge the rewrite against the floor, not against the previous version
+(sec-judge-the-rewrite-against-the-floor-not-against-the-previous)=
+### Judge the rewrite against the floor, not against the previous version
 
 Comparing against the previous version tells you whether you moved; comparing against the floor tells
 you whether you are done. Those are different questions, and only the second one terminates.
 
-### 6.4.5 This is the loop's stopping condition
+(sec-this-is-the-loop-s-stopping-condition)=
+### This is the loop's stopping condition
 
 | where you land | what it means | what to do |
 |---|---|---|
@@ -391,30 +405,33 @@ you whether you are done. Those are different questions, and only the second one
 
 Without this, the loop has no exit: you stop when you get bored, and "done" is a feeling.
 
-### 6.4.6 The floor moves when the computation changes
+(sec-the-floor-moves-when-the-computation-changes)=
+### The floor moves when the computation changes
 
 If the rewrite fuses, changes dtype, removes staging or changes the tile regime, the floor for the
 *new* computation is a different number. Recompute it. Iterating toward the floor of a computation you
 no longer perform is chasing a stale target — and the stale target is always the flattering one,
 because it was computed for the slower version.
 
-### 6.4.7 When the floor is unreachable, say which reason
+(sec-when-the-floor-is-unreachable-say-which-reason)=
+### When the floor is unreachable, say which reason
 
 Some spans cannot reach their floor, and the useful output is *which* limit stopped them:
 
-- **launch granularity** — the span is below the tile cliff and pays per-launch cost (§3.2.1);
+- **launch granularity** — the span is below the tile cliff and pays per-launch cost ({numref}`sec-the-measured-curve-and-the-cliff`);
 - **dependency structure** — the work is serial by construction, and recipes are serial across
-  submissions (§6.1);
+  submissions ({numref}`sec-why-cutting-at-a-recipe-boundary-works`);
 - **staging the compiler chose** — a layout decision outside the span, like the KV-slab
-  materialisation (§3.6.5);
-- **a term outside the span** — the host constant (§6.1), which the harness cannot see.
+  materialisation ({numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`);
+- **a term outside the span** — the host constant ({numref}`sec-why-cutting-at-a-recipe-boundary-works`), which the harness cannot see.
 
 Naming the reason is what stops the next person re-attempting it, and it is the difference between
 "we could not do better" and "this is where the limit is".
 
 ---
 
-## 6.5 Step 3 — capture the inputs and outputs
+(sec-step-3-capture-the-inputs-and-outputs)=
+## Step 3 — capture the inputs and outputs
 
 Do an instrumented run of the real model and save, at the span boundary, the tensors going in and
 the tensors coming out.
@@ -439,7 +456,8 @@ iteration. Three to five is usually enough, and they must all pass the gate.
 another instrumented run. Trim to the tensors the span actually reads: a capture of "everything in
 the layer" is mostly payload the span never touches.
 
-### 6.5.1 What counts as an input (and an output)
+(sec-what-counts-as-an-input-and-an-output)=
+### What counts as an input (and an output)
 
 > **A span's inputs are every value it reads to inform its computation. Its outputs are every value it
 > writes that a future step reads. The function signature is NOT the boundary — the boundary is
@@ -476,12 +494,12 @@ MoE floor, but at 32 k it is ~13 % of the step — so timing will not reliably t
 **2. It is GATE-invisible, and this is the dangerous one.** If the cache is missing from *both* the
 inputs and the outputs, the reference and the rewrite both see the same empty cache, they agree, and
 **the gate passes**. You have built a self-consistent harness for a computation the model never
-performs. This is exactly why §6.7's proxy check compares **device union and op counts** and not only
+performs. This is exactly why {numref}`sec-step-4-check-the-harness-is-a-proxy`'s proxy check compares **device union and op counts** and not only
 outputs — those are the numbers that move when the span is not the span.
 
 #### The audit: diff the capture against the recipe's own tensor table
 
-Do not answer "did I get them all" by inspection. Chapter 5's dump gives, for every node in the
+Do not answer "did I get them all" by inspection. {doc}`05-profiling`'s dump gives, for every node in the
 span's recipe, `input_tensors` / `output_tensors`, resolved through the graph's own `tensors` table
 into `dtype`, `max_shape`, `allocation`, `persistent`, `in_persist_storage` and
 `user_mem_section_index`.
@@ -497,7 +515,8 @@ A capture missing the attention buffers is short by exactly the persistent, sect
 and the diff says so. **A capture that matches the recipe's own tensor table cannot be missing an
 input** — that is the strongest statement available, and it is cheap.
 
-### 6.5.2 A span whose body runs at CAPTURE time cannot be sampled per step
+(sec-a-span-whose-body-runs-at-capture-time-cannot-be-sampled-per)=
+### A span whose body runs at CAPTURE time cannot be sampled per step
 
 Some spans do not run where you think. If the Python body executes during `torch.compile` **tracing**
 — a preamble that computes index tensors, say — then a per-step capture yields **fake tensors rather
@@ -506,7 +525,7 @@ step and expects per-step data will silently compare fakes.
 
 **When the span is pure host arithmetic on index tensors, do not build a device harness for it at
 all.** Capture only the **inputs**, and re-run the body **eagerly in the harness**. That makes the
-harness **CPU-only** — and a CPU-only harness for a 30.5 % span (§3.6.4) is worth more than a device
+harness **CPU-only** — and a CPU-only harness for a 30.5 % span ({numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`) is worth more than a device
 harness for it: it runs in milliseconds, needs no card, and iterates as fast as you can edit.
 
 **This chapter does not otherwise suggest CPU-only as an option, and it should.** "Is this span host
@@ -515,7 +534,8 @@ the harness needs the engine at all.
 
 ---
 
-## 6.6 Step 3b — build the correctness gate
+(sec-step-3b-build-the-correctness-gate)=
+## Step 3b — build the correctness gate
 
 **The gate runs on every harness run, and a failing gate refuses to report a time.** A harness that
 gets faster while producing different answers is measuring a different computation, and the speedup
@@ -537,7 +557,8 @@ the result. State the tier and the number, then run.
 the ordered-integer key differs per format. Use a per-format instrument, not a generic
 `abs(a-b) < tol`.
 
-### 6.6.1 The gate must run the region the engine runs
+(sec-the-gate-must-run-the-region-the-engine-runs)=
+### The gate must run the region the engine runs
 
 **An eager harness measures a different program, not a cheaper version of the same one.** This
 project has measured that gap at **81×** — an expert kernel at **29 ms eager against 0.356 ms
@@ -604,7 +625,8 @@ expect**.
 > `{q.size(0)}`. **If the numbers disagree, the bug is upstream of the compiler.** Do not relax an
 > assertion you have not first shown to be wrong.
 
-### 6.6.2 No tensor cache inside a traced region — a hit is a baked constant
+(sec-no-tensor-cache-inside-a-traced-region-a-hit-is-a-baked-cons)=
+### No tensor cache inside a traced region — a hit is a baked constant
 
 **The sharpest correctness trap in this chapter, and it is invisible to every gate that does not
 execute the compiled region.**
@@ -650,7 +672,7 @@ trace**. Only a per-use clear, or no cache at all, is safe.
 2. **A per-region clear is not a fix** (the table above). Do not adopt one as a safety measure.
 3. **The symptom is not a crash.** In the production case a row layout built at one batch size was
    returned for another batch's data, and the shape assertion two layers down is what caught it —
-   which is an argument for **keeping** such assertions, not relaxing them (§6.6.1).
+   which is an argument for **keeping** such assertions, not relaxing them ({numref}`sec-the-gate-must-run-the-region-the-engine-runs`).
 4. **Phrase the rule as a property of the tracer, not of this model:** a Python-level container
    consulted inside a traced region is a source of **constants**, not of values.
 
@@ -666,7 +688,8 @@ trace**. Only a per-use clear, or no cache at all, is safe.
 [`examples/06-workflow/traced_state_gate.py`](examples/06-workflow/traced_state_gate.py) is this
 section as a runnable, CPU-only gate with a `--selftest` that fails on the buggy construct.
 
-### 6.6.3 A green gate is evidence about its case matrix, not about the code
+(sec-a-green-gate-is-evidence-about-its-case-matrix-not-about-the)=
+### A green gate is evidence about its case matrix, not about the code
 
 **Three times in one day a gate passed on code that could not run, and each time the assertion was
 fine. The defect was always what the gate never tried:**
@@ -703,7 +726,8 @@ variety.** Bit-exactness over the wrong cases is worth nothing.
 
 ---
 
-## 6.7 Step 4 — check the harness is a proxy
+(sec-step-4-check-the-harness-is-a-proxy)=
+## Step 4 — check the harness is a proxy
 
 **This is a gate, and it is separate from "iterate" for that reason.** A harness that is faster than
 the model is not the goal; a harness that is faster *and is the same computation* is.
@@ -725,7 +749,8 @@ different shapes, a different fusion, an extra cast — and then gets optimised 
 fidelity, or accept that this span needs a full run and pick a different one. A harness that has been
 tuned into agreement is measuring itself.
 
-### 6.7.1 The check needs a protocol, not just a comparison
+(sec-the-check-needs-a-protocol-not-just-a-comparison)=
+### The check needs a protocol, not just a comparison
 
 Two failures this section's comparison caught but did not warn about, both from building a single-op
 harness for a real model:
@@ -734,7 +759,7 @@ harness for a real model:
 **0.356 ms compiled** (`hpu_backend`, `fullgraph=True`, `dynamic=False`) — an **81–87×** difference —
 and the eager ranking was ordered by **launch cost, not device time**. **Any harness that calls an op
 without compiling it is measuring launch overhead**, so a comparison across variants taken eagerly can
-be confidently, orderedly, wrong (§6.6.1).
+be confidently, orderedly, wrong ({numref}`sec-the-gate-must-run-the-region-the-engine-runs`).
 
 **2. Position in the process dominates when more than two variants share it.** A 4-variant sweep
 reported the production selection as **2.3× slower** than an alternative. The same A/B run **in both
@@ -748,9 +773,10 @@ diligence.**
 
 ---
 
-## 6.8 Step 5 — iterate
+(sec-step-5-iterate)=
+## Step 5 — iterate
 
-**The work here is the rewrite described in §6.4** — a from-scratch attempt at the computation, aimed
+**The work here is the rewrite described in {numref}`sec-the-conceptual-task-an-optimal-rewrite-against-a-ceiling`** — a from-scratch attempt at the computation, aimed
 at the floor and judged against it. What this step adds is the instrumentation that tells you whether
 each attempt moved you, and why.
 
@@ -784,12 +810,13 @@ removed work it was supposed to keep.
 
 ---
 
-## 6.9 Step 6 — confirm in situ
+(sec-step-6-confirm-in-situ)=
+## Step 6 — confirm in situ
 
 Once per span, when the harness has stopped improving. One full run with the replacement in place,
 and compare against the same full run before it.
 
-**Consider confirming at the step rung first (§6.3.2).** A one-token decode harness costs ~5.8 ms per
+**Consider confirming at the step rung first ({numref}`sec-how-big-should-a-span-be`).** A one-token decode harness costs ~5.8 ms per
 iteration against a full run's minutes, and it already catches what a block harness structurally
 cannot: cross-recipe effects, staging the compiler chose, and the host cost per submission. If the
 win does not survive the step rung, the full run will only confirm that more expensively — and if it
@@ -797,23 +824,24 @@ does survive, the full run becomes a formality rather than a discovery.
 
 **Set the expectation before you look.** If the predicted saving is smaller than the full run's
 run-to-run spread, the confirmation will come back inconclusive — that is arithmetic, not failure.
-The rank-to-rank spread on `merged` is on the order of a millisecond (§3.6.4's rank-spread note), so
+The rank-to-rank spread on `merged` is on the order of a millisecond ({numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`'s rank-spread note), so
 a span win worth a fraction of that cannot be confirmed by a full run at all. Take it on the harness
 evidence, say that is what you did, and move on.
 
 **A confirmation that comes back flat is a result, and it means one of two things:** the span was not
-on the critical path in the way §6.1 assumes (a cut inside a recipe), or the change moved cost into
+on the critical path in the way {numref}`sec-why-cutting-at-a-recipe-boundary-works` assumes (a cut inside a recipe), or the change moved cost into
 the host term. Both are worth knowing and both are cheaper to diagnose from the harness's four numbers
 than from another full run.
 
 ---
 
-## 6.10 Anti-patterns
+(sec-anti-patterns)=
+## Anti-patterns
 
 **The harness that measures itself.** The fastest harness is not the goal — a *faithful* one is. The
 manual's own dead-end register has the canonical case: a component benchmark silently destroyed by
 `torch.stack([a, a])` — the same tensor twice, **75× slower** than two distinct tensors — and the
-number was believed (§3.8 dead end 10). Every harness should be assumed to be measuring itself until
+number was believed ({numref}`sec-the-dead-end-register` dead end 10). Every harness should be assumed to be measuring itself until
 the proxy check says otherwise.
 
 **Reimplementing the span.** Write the harness so it calls the model's own function. A reimplemented
@@ -832,30 +860,31 @@ boundary; memory is. A harness built from the signature omits the KV cache and t
 — and that omission is usually **invisible twice over**: the timing is unchanged (buffers are
 allocated at full size whatever they contain) and the gate passes (reference and rewrite both see the
 same empty cache, so they agree). You end up with a self-consistent harness for a computation the
-model never performs. §6.5.1's audit against the recipe's own tensor table is the defence.
+model never performs. {numref}`sec-what-counts-as-an-input-and-an-output`'s audit against the recipe's own tensor table is the defence.
 
 **Picking a span because it is easy to isolate.** The tiny span — a few recipes, tens of
 microseconds — is attractive precisely because its inputs and outputs are clean and its harness takes
-minutes to write. That convenience is the tell (§6.3.2): it is smaller than one synchronise and worth
+minutes to write. That convenience is the tell ({numref}`sec-how-big-should-a-span-be`): it is smaller than one synchronise and worth
 a fraction of a percent of the step. **Choose by share of the step, not by how cleanly it extracts.**
 
 **Optimising without a floor.** If you do not know what the computation *could* cost, you cannot tell
 a win from noise, you cannot tell which lever to pull, and you have no stopping condition — so you
-stop when you get bored, and "done" becomes a feeling. §6.4 exists to prevent this, and the cost of
+stop when you get bored, and "done" becomes a feeling. {numref}`sec-the-conceptual-task-an-optimal-rewrite-against-a-ceiling` exists to prevent this, and the cost of
 skipping it is not a wrong number but an endless loop.
 
 ---
 
-## 6.11 What this chapter does not establish
+(sec-what-this-chapter-does-not-establish-3)=
+## What this chapter does not establish
 
 | # | open | what would settle it |
 |---|---|---|
-| 1 | **The Δunion → Δwall transfer has not been measured end to end** for a span optimised in a harness and confirmed in situ. §6.1's arithmetic is a composition of three measured facts, not a measurement of the workflow itself. | One span, taken through all six steps, with both the harness delta and the in-situ delta recorded. |
+| 1 | **The Δunion → Δwall transfer has not been measured end to end** for a span optimised in a harness and confirmed in situ. {numref}`sec-why-cutting-at-a-recipe-boundary-works`'s arithmetic is a composition of three measured facts, not a measurement of the workflow itself. | One span, taken through all six steps, with both the harness delta and the in-situ delta recorded. |
 | 2 | **How far a harness can drift before the proxy check matters.** The check compares recipe count, node mix, op counts and union, but no threshold on any of them is calibrated. | Two harnesses of the same span at deliberately different fidelity, and the point at which their speedups diverge. |
 | 3 | **The cost of a faithful multi-card harness** for a span containing a collective — measured only as "expensive", not as a number. | Build one for a collective-bearing span and time the rebuild cycle. |
 | 4 | **Whether a captured span reproduces the in-situ data distribution.** A capture is one sample; a span whose cost depends on data (routed-expert patterns, sparsity) may be unrepresentative. | Compare harness union across several captures against the in-situ union across several steps. |
-| 4a | **No span has yet been *rewritten* against a declared floor.** §6.2.2 now does the first half on real numbers — floor declared, measured value attributed, gap quantified at **2.5×** — but the rewrite itself has not been attempted and no harness exists for that span. So "the floor was reached" has no worked instance anywhere in this manual. | Build the harness for §6.2.2's span (§6.5–6.7), rewrite it (§6.4), and report the achieved/floor ratio — including the case where the floor turns out to be wrong (§6.4.5). |
-| 4b | **Which of three explanations owns the 2.5× gap in §6.2.2** — a static expert count read where fewer are routed (§3.1.1), bandwidth not reached at these tile sizes (§3.2.1), or scaffolding around the GEMMs (the same span's prefill recipe carries 1,024 `MoeMultiplexer` nodes). | The rewrite, plus a per-node byte/op accounting of the decode recipe against the 1.132 GB/token the floor assumes. |
+| 4a | **No span has yet been *rewritten* against a declared floor.** {numref}`sec-that-span-s-floor-declared-before-any-rewrite` now does the first half on real numbers — floor declared, measured value attributed, gap quantified at **2.5×** — but the rewrite itself has not been attempted and no harness exists for that span. So "the floor was reached" has no worked instance anywhere in this manual. | Build the harness for {numref}`sec-that-span-s-floor-declared-before-any-rewrite`'s span ({numref}`sec-step-3-capture-the-inputs-and-outputs`–6.7), rewrite it ({numref}`sec-the-conceptual-task-an-optimal-rewrite-against-a-ceiling`), and report the achieved/floor ratio — including the case where the floor turns out to be wrong ({numref}`sec-this-is-the-loop-s-stopping-condition`). |
+| 4b | **Which of three explanations owns the 2.5× gap in {numref}`sec-that-span-s-floor-declared-before-any-rewrite`** — a static expert count read where fewer are routed ({numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`), bandwidth not reached at these tile sizes ({numref}`sec-the-measured-curve-and-the-cliff`), or scaffolding around the GEMMs (the same span's prefill recipe carries 1,024 `MoeMultiplexer` nodes). | The rewrite, plus a per-node byte/op accounting of the decode recipe against the 1.132 GB/token the floor assumes. |
 | 5 | **The correctness-gate tier for a span that ends in a reduction over experts.** Bit-exactness is unavailable once routing changes; what bound is defensible is not established here. | A ulp histogram across a set of realistic routing patterns, with the bound declared first. |
 
 ---

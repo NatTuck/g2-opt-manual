@@ -1,4 +1,4 @@
-# Chapter 1 — Gaudi/HPU Basics
+# Gaudi/HPU Basics
 
 This chapter is the hardware model the rest of the manual builds on: what executes your code,
 how many of each thing there is, how fast each can move data, and how to tell what actually
@@ -10,11 +10,12 @@ something, it says **UNKNOWN** and says what would settle it — that is deliber
 most useful property of this document. Three separate errors behind this manual came from a
 number that had been inherited from a summary and never checked.
 
-Example code for this chapter lives in [`examples/01-basics/`](examples/01-basics/).
+Example code for this chapter lives in [`examples/01-basics/`](examples/01-basics/README.md).
 
 ---
 
-## 1.1 The three engines
+(sec-the-three-engines)=
+## The three engines
 
 A Gaudi 2 has **three** kinds of compute/data-movement engine. They are physically distinct
 units, they are scheduled independently, and **which one your op lands on is not something you
@@ -24,7 +25,7 @@ choose at the call site** — the Synapse graph compiler assigns it during lower
 |---|---|---|---|
 | **TPC** | **24** | general-purpose VLIW cores. Elementwise ops, reductions, gathers/scatters, casts, softmax, and **any custom kernel you compile yourself** | native elementwise/reduce ops; custom TPC kernels via `GC_KERNEL_PATH` |
 | **MME** | **4** | fixed-function matrix-multiply (systolic) engines | a matrix-multiply node; the GC lowers it there |
-| **DMA** | **8 tids** (see §1.2) | data movement between HBM and on-die SRAM, and H2D/D2H | `DmaMemcpy`/`DmaBroadcast`/`DmaMemset`/`DmaTranspose` — mostly inserted by the compiler |
+| **DMA** | **8 tids** (see {numref}`sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes`) | data movement between HBM and on-die SRAM, and H2D/D2H | `DmaMemcpy`/`DmaBroadcast`/`DmaMemset`/`DmaTranspose` — mostly inserted by the compiler |
 
 **MEASURED** — the counts are stable across 141 traces, two days, four worker processes, with
 **zero** tid-window shifts. The tid namespace is **per worker process, not per device**: two
@@ -42,7 +43,7 @@ into the MME row. **source read** (shipped 1.24.2 `libSynapse.so`).
 **MEASURED** — every device event also carries Synapse's own engine label in
 `args["HW event name"]`. Coverage is **98.85 %**, and it agrees with the tid windows on **100 %**
 of device work across **21.9 M events**. The 1.15 % without a label are exactly the host spans,
-which correctly have no engine. **Use this field** — it is the runtime's own answer, and §1.8
+which correctly have no engine. **Use this field** — it is the runtime's own answer, and {numref}`sec-markers-and-what-a-duration-actually-means`
 explains why a *name heuristic* is not a substitute.
 
 > **Reading trap.** A node's `guid` (the string you pass to `synNodeCreate`) selects an
@@ -67,7 +68,8 @@ the hardware ever uses the next channel, a window cannot separate the two, where
 
 ---
 
-## 1.2 The DMA subsystem: eight tids, four cores, five DRAM/SRAM lanes
+(sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes)=
+## The DMA subsystem: eight tids, four cores, five DRAM/SRAM lanes
 
 This is the part of the machine that cost us the most time, so it gets its own section.
 
@@ -98,10 +100,10 @@ library exposes `GAUDI_QMAN_ID_DMA0..7` — **eight queue-manager ids**. **MEASU
 > **Caveat added after the vendor taxonomy below was checked.** Those eight QMAN ids **coincide
 > numerically** with the profiler's eight DMA tids, but the two are **different numberings**, and
 > the relationship between them is **not established**. The profiler tids are a **per-process**
-> thread numbering (see §1.1); the queue ids are the hardware's own enum, which as the next
+> thread numbering (see {numref}`sec-the-three-engines`); the queue ids are the hardware's own enum, which as the next
 > subsection shows contains **32 EDMA queues**, not 8. So do not read "eight QMAN ids" as
 > confirming "eight DMA queues" — that agreement is a coincidence of small integers, and the
-> question of which physical queues the profiler's tids correspond to is open (§1.12, item 4).
+> question of which physical queues the profiler's tids correspond to is open ({numref}`sec-what-this-chapter-leaves-unknown`, item 4).
 
 ### The vendor's own queue taxonomy — three families, not two
 
@@ -147,7 +149,7 @@ a *measured subset* of a *documented* eight, not a contradiction of it.
 it.** The HCL-dedicated tids are neither host PCIe nor `compute_edma`, and the hardware genuinely
 has a **third** family (NIC) for that role — so the three-way split is not something we invented
 to explain an anomaly. But the driver's own queue enum gives the family *taxonomy*, not the
-**tid→queue mapping**, so **which** family tids `4073/4082/4083` belong to remains open (§1.12).
+**tid→queue mapping**, so **which** family tids `4073/4082/4083` belong to remains open ({numref}`sec-what-this-chapter-leaves-unknown`).
 Read the claim as "supported", not "settled".
 
 > **Why this cost us time.** We had been treating "the DMA engine" as a single serial resource
@@ -155,7 +157,7 @@ Read the claim as "supported", not "settled".
 > on a rule that did not survive contact with the lane layout. The lane split above **splits**
 > that earlier ruling: it covered tids `3090/3091/4082/4083` and called them all host; on the
 > lane layout **`3090/3091` remain host**, while **`4073/4082/4083` are device lanes** (the
-> HCL-dedicated ones). **Not fully settled** — see §1.12.
+> HCL-dedicated ones). **Not fully settled** — see {numref}`sec-what-this-chapter-leaves-unknown`.
 
 ### One transfer at a time per lane — but five lanes in parallel
 
@@ -194,7 +196,8 @@ lanes busy — which is a property of your graph's **dataflow**, not of any op y
 
 ---
 
-## 1.3 The op → engine map
+(sec-the-op-engine-map)=
+## The op → engine map
 
 | op / pattern | engine |
 |---|---|
@@ -260,20 +263,22 @@ namespace boundaries:
 
 The rule is therefore ***"cannot be clustered"*, not *"is custom"*** — a **native** op that fails
 the same validator splits identically. Verified on 24/24 arms, from both the trace and the live
-graph. **MEASURED** (Chapter 2 develops what this does to concurrency.)
+graph. **MEASURED** ({doc}`02-regions` develops what this does to concurrency.)
 
 ---
 
-## 1.4 The compilation model — static shapes, specialized integers
+(sec-the-compilation-model-static-shapes-specialized-integers)=
+## The compilation model — static shapes, specialized integers
 
-> **This section develops [Chapter 0, facts 1 and 2](00-tldr.md).** The TLDR states them in one
-> line each; here is the mechanism. Read it **before §1.6 (bandwidth)** and **§1.7 (cost models)**
+> **This section develops {doc}`00-tldr`.** The TLDR states them in one
+> line each; here is the mechanism. Read it **before {numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at` (bandwidth)** and **{numref}`sec-the-cost-models-and-their-error-signs` (cost models)**
 > — both assume a compiled graph, and both are easy to misread without this.
 
 Everything that runs on the device runs as a **compiled graph**, and **the graph is compiled for
 the exact values it saw**. There is no runtime interpretation step and no dynamic dispatch.
 
-### 1.4.1 There are no dynamic shapes
+(sec-there-are-no-dynamic-shapes)=
+### There are no dynamic shapes
 
 Every tensor shape is **baked into the compiled graph**. Asking for dynamic shapes does **not**
 produce a shape-polymorphic graph — the request is **turned into static compilation**. So you
@@ -283,11 +288,11 @@ cannot pass a dynamic slice bound or a dynamic shape and have one graph serve se
 > **size-parametric** recipe when the tensors are declared dynamic with a declared bound, and one such
 > recipe serves every size inside it (MME `M`, `N` and `K` all patchable). The constraint above is a
 > **policy** of the layer we ship, and the hardware is not implicated either way — nothing we have run
-> is below Synapse. Chapter 8 develops this;
+> is below Synapse. {doc}`08-compilation` develops this;
 > [the residency note](notes/recipe-residency-and-memory-budget.md) §9 carries the measurements.
 
 **ASSUMED (vendor).** Stated here as the toolchain's behaviour; it is consistent with everything in
-§1.6–§1.9, and it is the standard account of this class of accelerator. *(This tag qualifies the
+{numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`–{numref}`sec-profiling-setup`, and it is the standard account of this class of accelerator. *(This tag qualifies the
 paragraphs **above**, not the blockquote in between them.)*
 
 **Read it as a design constraint, not a limitation.** The consequence is that you work with a
@@ -295,7 +300,8 @@ paragraphs **above**, not the blockquote in between them.)*
 is a new program**. That is a decision you make once, deliberately — and it is *why* padding and
 bucketing are normal engineering techniques here rather than hacks.
 
-### 1.4.2 Integers are specialized exactly like shapes
+(sec-integers-are-specialized-exactly-like-shapes)=
+### Integers are specialized exactly like shapes
 
 **This is the fact that surprises people, and it is the most consequential one in this chapter.**
 
@@ -310,7 +316,7 @@ and **a new graph is compiled** — exactly as a new shape would.
 > not one per value: the first value is baked as a constant, the second recompiles to a graph that takes
 > the int as a symbolic input and serves every later value — unless you force `dynamic=False`, which
 > makes it one per value again. Structural uses (`x[:n]`, `x.reshape(n)`) cannot be escaped at all.
-> Chapter 8 §8.8 develops this and carries the measurements.
+> {numref}`sec-why-a-new-shape-or-a-new-int-is-a-new-program-and-where-that` develops this and carries the measurements.
 
 **The consequence, stated as a rule:**
 
@@ -326,9 +332,10 @@ the Python.
 
 **INFERRED** — this follows directly from the guard-set mechanism above. *(We have not, in this
 chapter's sources, isolated a single integer and counted the graphs it produces; that is recorded
-in §1.12.)*
+in {numref}`sec-what-this-chapter-leaves-unknown`.)*
 
-### 1.4.3 The graph count multiplies: layer × constant × shape
+(sec-the-graph-count-multiplies-layer-constant-shape)=
+### The graph count multiplies: layer × constant × shape
 
 Put the two facts together and the arithmetic follows immediately:
 
@@ -350,19 +357,20 @@ asking:
   on a value you did not intend — a data-dependent constant, or a shape that varies when you
   believed it was fixed.
 - **Did a change meant to coalesce actually reduce the count?** Coalescing regions is a lever
-  (Chapter 2) — but a coalesced region spanning G layers **still needs G graphs** if it guards on
+  ({doc}`02-regions`) — but a coalesced region spanning G layers **still needs G graphs** if it guards on
   each layer's constants. **Check the count; do not assume it fell.**
 
-**INFERRED** from §1.4.1–§1.4.2. *(The 43-layer figure is this manual's reference workload, not a
+**INFERRED** from {numref}`sec-there-are-no-dynamic-shapes`–{numref}`sec-integers-are-specialized-exactly-like-shapes`. *(The 43-layer figure is this manual's reference workload, not a
 general law.)*
 
-> **Two different counts — do not conflate them.** §1.3's rule (*one recipe per maximal contiguous
+> **Two different counts — do not conflate them.** {numref}`sec-the-op-engine-map`'s rule (*one recipe per maximal contiguous
 > run of clusterable nodes*) is about **placement**: how many recipes a region splits into. This
 > section is about **specialization**: how many compiled *variants* exist. They are independent
 > axes, and they multiply. A region that splits into 3 recipes and guards on 43 layer constants
 > does not have "3 graphs" — and a *recipe count* is not a *graph count*.
 
-### 1.4.4 Where this bites in practice
+(sec-where-this-bites-in-practice)=
+### Where this bites in practice
 
 Two mechanisms, and they compound:
 
@@ -391,12 +399,13 @@ tied to any particular implementation.
 
 ---
 
-## 1.5 Memory
+(sec-memory)=
+## Memory
 
 | level | size | scope | basis |
 |---|---|---|---|
 | **HBM2E** | **96 GiB per HPU** | per card | **MEASURED** |
-| **SRAM** | **48 MiB** (Gaudi 2) | on-die, **shared** — compiler-scheduled slicing of MME operands (**[chapter 7](07-sram.md)**) | **source read** |
+| **SRAM** | **48 MiB** (Gaudi 2) | on-die, **shared** — compiler-scheduled slicing of MME operands (**{doc}`07-sram`**) | **source read** |
 | **TPC local memory** | **1 KB scalar + 80 KB vector** | **per TPC core, private** | **ASSUMED** (vendor documentation) |
 | **TPC instruction cache** | **64 KiB** | **per TPC core, private** | **source read** (shipped 1.24.2 `libSynapse.so`: `Gaudi2HalReader::getTPCICacheSize` returns `0x10000`) |
 | **TPC data cache** | **32 lines**; the line size is the 128 B alignment attribute, so **4 KiB if so** | **per TPC core, private** | **source read** (`getDCacheLineNr` = `0x20`) / **INFERRED** for the byte size |
@@ -405,7 +414,7 @@ tied to any particular implementation.
 *(Rows tagged **ASSUMED** are taken from documentation or a vendor constant; where the number comes
 from a **named source file with a path and line** it is tagged **source read** instead, as the SRAM
 row is. Neither is a measurement on our hardware. Each is cited to a public source — a URL or an
-upstream file path — so you can check it. See §1.11.)*
+upstream file path — so you can check it. See {numref}`sec-where-to-look-things-up-yourself`.)*
 
 **HBM is 96 GiB per card**, with an idle baseline of ~768 MiB. **MEASURED**
 
@@ -437,7 +446,7 @@ architecture diagram, which draws exactly three levels — **HBM2E → 48 MiB sh
 memory** — with **no cache level between them**. The same page names three subsystems (compute,
 memory, networking) and two compute-engine families (MME + TPC). **source read** (the vendor's
 architecture diagram). *(The same diagram is wrong about the MME count — it labels the block "2×MME"
-where the driver headers and the trace say 4, §1.1 — so it is cited here for the memory hierarchy it
+where the driver headers and the trace say 4, {numref}`sec-the-three-engines` — so it is cited here for the memory hierarchy it
 draws, not for engine counts.)*
 
 **What the TPC does have is *local memory*, and it is a scratchpad, not a cache:**
@@ -466,15 +475,16 @@ draws, not for engine counts.)*
 > **Neither is a cache, so there is no automatic reuse anywhere in this hierarchy.** Data reuse
 > must be **engineered** — tiled into local memory, or staged through SRAM — or it does not
 > happen. That is the single most important consequence of this section for a bandwidth model, and
-> it is why the figures in §1.6 are *stream* bandwidths rather than cache-resident ones.
+> it is why the figures in {numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at` are *stream* bandwidths rather than cache-resident ones.
 
 **This section establishes the level and its size. The operating manual for it is
-[chapter 7](07-sram.md)** — what actually reaches SRAM, what decides placement, how to observe it,
+{doc}`07-sram`** — what actually reaches SRAM, what decides placement, how to observe it,
 what it is worth, and the routes to it that are closed.
 
 ---
 
-## 1.6 Bandwidth — and the size each figure is valid at
+(sec-bandwidth-and-the-size-each-figure-is-valid-at)=
+## Bandwidth — and the size each figure is valid at
 
 **Bandwidth on this hardware is size-dependent. A bandwidth number without its size is not a
 number.** This section is therefore a table with a size column, and it is the section most likely
@@ -490,7 +500,7 @@ to save you from a wrong answer.
 | single DMA node, C++ bench | **2,023 GB/s** *(1,646 retracted — see below)* | 512 MiB operand, flat 1-D (2-D control agrees to 0.03 %) | **MEASURED** |
 
 > **The 2,147 GB/s row is the HBM-fed TPC stream envelope.** An **SRAM-fed** TPC read reaches
-> **2,338 GB/s** at 512 MB read ([§7.6](07-sram.md)) — **MEASURED** — so 2,147 GB/s bounds a stream
+> **2,338 GB/s** at 512 MB read ({numref}`sec-what-it-is-worth-measured-and-why-the-gain-is-small`) — **MEASURED** — so 2,147 GB/s bounds a stream
 > *from HBM*, not a stream from anywhere. **What caps the SRAM-fed stream at 2,338 GB/s is not
 > established**: the array's own limit and SRAM's supply to a TPC are both consistent with one point.
 
@@ -541,7 +551,7 @@ and is **withdrawn** — it was neither size-scoped nor direction-scoped. **MEAS
 A row reading *"D2D copy (DMA engine) | 1,014 / 1,704 / 1,888 GB/s"* was carried in two of our
 notes on the strength of its label. Those numbers are **TPC** numbers. Any "DMA engine" figure
 taken from `torch.copy_` in eager mode is TPC data, and the error is invisible from the label
-alone — which is exactly the failure mode §1.8's reading trap describes.
+alone — which is exactly the failure mode {numref}`sec-markers-and-what-a-duration-actually-means`'s reading trap describes.
 
 **How to tell them apart:** count events by `args["HW event name"]`, not by the op name you
 called. A TPC copy shows up on the TPC tids; a real DMA transfer shows up on the DMA tids. See
@@ -652,9 +662,9 @@ The GC does not use the measured envelopes above; it carries hardcoded constants
 | constant | value | scope |
 |---|---:|---|
 | `Gaudi2HalReader::getHbmBwGBps` | **1945 GB/s** | whole-card HBM — the GC's planning figure, 79.4 % of the 2,450 nominal |
-| `Gaudi2HalReader::getSramBwGBps` | **6554 GB/s** | the **SRAM pool** (see [§7](07-sram.md)) |
+| `Gaudi2HalReader::getSramBwGBps` | **6554 GB/s** | the **SRAM pool** (see {doc}`07-sram`) |
 | `Gaudi2HalReader::getDmaBwGBps` | **970 GB/s** | **per DMA engine**, not per card |
-| `Gaudi2HalReader::getNumDmaEngines` | **10** | the compiler's DMA engine count — a third numbering alongside the trace's 8 tids and the 5 HBM↔SRAM lanes (§1.2) |
+| `Gaudi2HalReader::getNumDmaEngines` | **10** | the compiler's DMA engine count — a third numbering alongside the trace's 8 tids and the 5 HBM↔SRAM lanes ({numref}`sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes`) |
 
 **source read** (shipped 1.24.2 `libSynapse.so`; each is a `mov $imm,%eax; ret` getter). These are
 **planning constants, not measurements**: the 1945 sits *below* the 2,147 GB/s TPC stream envelope we
@@ -664,7 +674,8 @@ hardware figure.
 
 ---
 
-## 1.7 The cost models — and their error signs
+(sec-the-cost-models-and-their-error-signs)=
+## The cost models — and their error signs
 
 The compiler emits per-node *estimates*. They are useful, but **they are not neutral references**,
 and the two we have looked at fail in **opposite** directions.
@@ -732,7 +743,7 @@ That framing is the reusable part, and it explains a result that otherwise looks
 | 256 MB | 258.032 µs | 265.61 µs | **1.029×** |
 
 ⇒ **~16 % optimistic at 64 MB, ~3 % optimistic at ≥256 MB — a two-regime error, not a single
-factor.** The model's error and the engine's own two-regime behaviour (§1.6) **agree in shape**,
+factor.** The model's error and the engine's own two-regime behaviour ({numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`) **agree in shape**,
 which is a good sign for both. **MEASURED**
 
 An earlier single figure ("1.21× optimistic") rested on a mislabelled TPC row **and on the
@@ -768,21 +779,21 @@ re-derivable from the same report's `logs/dumpfields.log`, `logs/dumpfields2.log
 `tpc_tpc_cycles` 0.)* The companion field is
 better understood: `tpc_working_engines` is the **dispatch width**, and it is now **exactly
 predictable** from the glue's declared index space —
-[Chapter 4 §4.2.8](04-execution-model.md) — as well as **exactly equal to the trace's `tid` count in
+{numref}`sec-how-many-tpcs-does-a-node-get-we-is-derived-not-chosen` — as well as **exactly equal to the trace's `tid` count in
 14 of 14** dumped shapes, which is what makes it a cheap instrument you can trust
-([Chapter 4 §4.1.4](04-execution-model.md)).)*
+({numref}`sec-there-is-no-fourth-level-no-wave-no-warp-no-occupancy`).)*
 
 **Be precise about which kind of unknown this is — and note that it is now the field, not the clock.**
 `tpc_tpc_cycles` is **gated** (above) and cannot be read out of a dump on this compiler, so the *cycle
-count* is unobtainable; the *clock that would convert it* is known (§1.7's closure note). The
-distinction §1.12 records still applies to the field: a route that could not be completed is
+count* is unobtainable; the *clock that would convert it* is known ({numref}`sec-the-cost-models-and-their-error-signs`'s closure note). The
+distinction {numref}`sec-what-this-chapter-leaves-unknown` records still applies to the field: a route that could not be completed is
 *"not checked"*, **not** *"checked and absent"*. *What would settle the field:* a compiler whose
 kernel-cost gate is satisfiable, i.e. one whose `tpc-clang` accepts the `--kernel-cost` flag the gate
 names.
 
 > **If you are writing your own TPC kernel, the unit of cost is the VLIW *bundle*, not the
-> instruction** — an *issue group*, **not** the graph `bundle_index` sense of §1.3.
-> [Chapter 4](04-execution-model.md) prices TPC code that way.
+> instruction** — an *issue group*, **not** the graph `bundle_index` sense of {numref}`sec-the-op-engine-map`.
+> {doc}`04-execution-model` prices TPC code that way.
 
 ### The rule that follows
 
@@ -794,7 +805,8 @@ names.
 
 ---
 
-## 1.8 Markers, and what a duration actually means
+(sec-markers-and-what-a-duration-actually-means)=
+## Markers, and what a duration actually means
 
 Every device event carries `args["HW event name"]` — Synapse's **own** per-event label. Coverage
 **98.85 %**; agreement with the tid windows **100 %** over 21.9 M events. **MEASURED.** Use it.
@@ -884,7 +896,7 @@ aligned in **both start and width** across the ranks that take part. With ~20,00
 ±50 µs start tolerance matches almost anything by chance, so an observed alignment rate means
 nothing without the rate obtained from holes drawn at the same density.
 
-**MEASURED [DSv4F]** — W0 decode arm, **rank 0**, 4 steps (`typhon_789`, the same arm §3.6.4's table
+**MEASURED [DSv4F]** — W0 decode arm, **rank 0**, 4 steps (`typhon_789`, the same arm {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`'s table
 comes from; `merged` reproduces that table's **66.1349 ms/step** exactly, which is the cross-check
 that the reduction is the same one):
 
@@ -908,7 +920,7 @@ per-layer collective.
 **Two bounds on those numbers, both real.** The window is **profiler-inflated** (113.33 ms/step
 against a ~88 ms/step wall, ≈1.29×), so the absolute widths are upper bounds — quote the
 **proportions** and the **run counts**, which the profiler does not inflate. And this gap is measured
-**inside the device-active window**, which is *not* the step period: §3.6.1's `a` is wall − `merged`
+**inside the device-active window**, which is *not* the step period: {numref}`sec-the-two-term-relation`'s `a` is wall − `merged`
 and is a different, smaller quantity (~21.7 ms). Do not substitute one for the other.
 
 **And a capture with no NIC engine rows cannot see communication at all.** "No engine in flight"
@@ -923,7 +935,8 @@ reported **0 % aligned on both populations** — a broken instrument reporting t
 
 ---
 
-## 1.9 Profiling setup
+(sec-profiling-setup)=
+## Profiling setup
 
 **Device events require a host-profiler shim.** Without it, `synProfilerStart` fails *silently*
 and your trace contains only `cpu_op` / `privateuse1_runtime` events — **no `kernel`, no
@@ -968,13 +981,14 @@ dynamo annotation — so an HPU-only trace cannot be joined to the code that pro
 | **host span, queue depth, overlap** | **HPU-only** | CPU collection inflates these ~3× |
 | **attribution to code** | **CPU + HPU, always** | the compile id lives in a CPU annotation |
 
-**Chapter 5 is about the third row** — the identity chain from a trace event to a source line, the
+**{doc}`05-profiling` is about the third row** — the identity chain from a trace event to a source line, the
 knobs that must be set *before* the run, and the traps that silently break the join. **Read it before
 taking a profile you intend to act on.**
 
 ---
 
-## 1.10 Device identity and pinning
+(sec-device-identity-and-pinning)=
+## Device identity and pinning
 
 There are **two distinct notions of device identity**, and conflating them produces a failure that
 looks like a hardware fault:
@@ -982,7 +996,7 @@ looks like a hardware fault:
 | notion | what it is | how you see it |
 |---|---|---|
 | **local device index** | a **dense** `0..N-1` numbering over the devices *visible to your process* | what `torch.hpu.device_count()` reports and what `torch.hpu.set_device(i)` indexes — **not** the vendor tool's index order |
-| **physical module id / AIP** | the **fixed** per-card identity, stable across processes | the vendor tool's per-AIP listing (Module ID / PCI bus); its **index order is a third numbering** — and the row number that listing prints is a **fourth** — neither the module id nor the local index (Chapter 3 §3.7) |
+| **physical module id / AIP** | the **fixed** per-card identity, stable across processes | the vendor tool's per-AIP listing (Module ID / PCI bus); its **index order is a third numbering** — and the row number that listing prints is a **fourth** — neither the module id nor the local index ({numref}`sec-multi-device-pinning-and-concurrent-processes`) |
 
 **`*_VISIBLE_DEVICES` is a container-runtime input, consumed *outside* the container.** Setting it
 *inside* a container does nothing — nothing in the image reads it; the container's own device flags
@@ -1002,7 +1016,7 @@ no state in which both run**. **MEASURED**
    module-id list, before you decide how to pin.
 2. **Use the view you were given.** If the environment already gives you a clean dense view, use
    **relative** numbering — and pin by **module id**, not by the vendor tool's index order, which is
-   a third numbering (Chapter 3 §3.7).
+   a third numbering ({numref}`sec-multi-device-pinning-and-concurrent-processes`).
 3. **Pinning is the first device call you make — or an environment variable you export.** Setting
    the device as the first HPU call writes the module-id variable and establishes the mapping; you
    can also **export that variable yourself** to pin a process, which is what a launcher or a
@@ -1028,17 +1042,18 @@ driver/thunk level is not settled (`hpu_isolation` §10.2), and the two-process 
 (two unpinned processes, watching which modules they take) used the container's **full** table,
 so it cannot separate the table from the container's `--device` cgroup. A **discriminating** arm
 is still open. The deployment-named treatment, the numberings, and the per-rank rule are in
-**Chapter 3 §3.7**.
+**{numref}`sec-multi-device-pinning-and-concurrent-processes`**.
 
 ---
 
-## 1.11 Where to look things up yourself
+(sec-where-to-look-things-up-yourself)=
+## Where to look things up yourself
 
 Three introspection routes, all of which we used to produce this chapter:
 
 | route | what it gives | example |
 |---|---|---|
-| **`DUMP_POST_GRAPHS=<dir>`** | one JSON per compiled graph with a **literal per-node `"engine"` field**, plus `guid`, `type`, `is_logical`, `origin_nodes`, `exec_order_idx`, `bundle_index`, and the cost fields (§1.7) | [`dump_post_graphs.py`](examples/01-basics/dump_post_graphs.py) |
+| **`DUMP_POST_GRAPHS=<dir>`** | one JSON per compiled graph with a **literal per-node `"engine"` field**, plus `guid`, `type`, `is_logical`, `origin_nodes`, `exec_order_idx`, `bundle_index`, and the cost fields ({numref}`sec-the-cost-models-and-their-error-signs`) | [`dump_post_graphs.py`](examples/01-basics/dump_post_graphs.py) |
 | **`LOG_LEVEL_ALL=2` alone** | per-recipe arc jobs naming the engines: `(for 0[TPC])`, `(for 1[MME])`, `(for 2[DMA])` — the cheapest independent confirmation | same example, second half |
 | **the SynapseAI C++ API** | build and launch a graph yourself; enumerate the recipe's launch tensors; read the GC's own node-type GUID table | [`synapse_cpp_minimal.cpp`](examples/01-basics/synapse_cpp_minimal.cpp) |
 
@@ -1079,28 +1094,29 @@ page still gets the same chapter, and those rows are the ones least likely to ch
 
 ---
 
-## 1.12 What this chapter leaves UNKNOWN
+(sec-what-this-chapter-leaves-unknown)=
+## What this chapter leaves UNKNOWN
 
 Stated here so the gaps are visible, and repeated inline above where they matter.
 
 | # | UNKNOWN | status | what would settle it |
 |---|---|---|---|
-| ~~1~~ | ~~**The TPC cost model's clock**~~ | **CLOSED — RESOLVED 2026-11-07.** The TPC kernel cost model lives in **`libTpcElfReader.so`**, not `libSynapse.so`; `CostModelNodeValueFull::getClockFrequency(DeviceId)` returns **1800 MHz for GAUDI2** (1700 for GAUDI1 and the default, 1800 for GAUDI3). The earlier symbol lookups failed because they searched the wrong library. **source read** (`0x107030`). Full statement: §1.7. | — **done** |
-| ~~2~~ | ~~**Whether the TPC cost model uses the 21 %-high general HAL reader**~~ | **CLOSED — RESOLVED 2026-11-07. NO — the cycle terms use 1800 MHz, not the 2000 MHz general reader.** The **bandwidth** getters (`getBWE`/`getLoadBWE`/`getStoreBWE`) are hard-wired at **1700 MHz** on every device, 5.6 % below the cycle clock on Gaudi 2 — a real internal inconsistency, now the caveat in §1.7. The **DMA** cost model remains excluded (no clock call at all). **source read.** | — **done** |
-| 3 | **The DMA driver's exact round-robin queue-selection rule** | open — the queue *families* are now documented (§1.2); the *rule* is not. Note the raw thunk path takes a **caller-supplied queue index**, so the round-robin we measured must be chosen **above** the driver | symbol access into the runtime library that assigns the queue |
-| 4 | **Which queue family tids `4073/4082/4083` belong to** | **supported, not settled** — a third family (NIC) exists (§1.2), which is consistent with our split; the **tid→queue mapping was not given** | the profiler's `thread_name` for those tids, against the queue-name table |
+| ~~1~~ | ~~**The TPC cost model's clock**~~ | **CLOSED — RESOLVED 2026-11-07.** The TPC kernel cost model lives in **`libTpcElfReader.so`**, not `libSynapse.so`; `CostModelNodeValueFull::getClockFrequency(DeviceId)` returns **1800 MHz for GAUDI2** (1700 for GAUDI1 and the default, 1800 for GAUDI3). The earlier symbol lookups failed because they searched the wrong library. **source read** (`0x107030`). Full statement: {numref}`sec-the-cost-models-and-their-error-signs`. | — **done** |
+| ~~2~~ | ~~**Whether the TPC cost model uses the 21 %-high general HAL reader**~~ | **CLOSED — RESOLVED 2026-11-07. NO — the cycle terms use 1800 MHz, not the 2000 MHz general reader.** The **bandwidth** getters (`getBWE`/`getLoadBWE`/`getStoreBWE`) are hard-wired at **1700 MHz** on every device, 5.6 % below the cycle clock on Gaudi 2 — a real internal inconsistency, now the caveat in {numref}`sec-the-cost-models-and-their-error-signs`. The **DMA** cost model remains excluded (no clock call at all). **source read.** | — **done** |
+| 3 | **The DMA driver's exact round-robin queue-selection rule** | open — the queue *families* are now documented ({numref}`sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes`); the *rule* is not. Note the raw thunk path takes a **caller-supplied queue index**, so the round-robin we measured must be chosen **above** the driver | symbol access into the runtime library that assigns the queue |
+| 4 | **Which queue family tids `4073/4082/4083` belong to** | **supported, not settled** — a third family (NIC) exists ({numref}`sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes`), which is consistent with our split; the **tid→queue mapping was not given** | the profiler's `thread_name` for those tids, against the queue-name table |
 | 5 | **Are the per-TPC AXI rate limiters programmed?** — `mmDCORE0_TPC0_CFG_RD_RATE_LIMIT` `0x400BDA8` / `WR_RATE_LIMIT` `0x400BDAC` exist; likewise the QMAN `HBW_RD_RATE_LIM_CFG_0/1` and `LBW_WR_RATE_LIM_CFG_0/1`. We found **no programmed values**. *(Source for those names and addresses, public and checkable: the upstream Linux kernel's habanalabs driver — `drivers/accel/habanalabs/include/gaudi2/asic_reg/dcore0_tpc0_cfg_regs.h:185,187` and `drivers/accel/habanalabs/include/gaudi2/asic_reg/dcore0_tpc0_qm_regs.h:1031-1037`, in current upstream `master`; line numbers move between kernel releases, so check the symbol, not the line.)* | **NEW, open.** If they *are* programmed they would cap per-TPC bandwidth and could explain part of the **2,147 GB/s measured vs 2,450 GB/s nominal** gap | read the registers on a live device, or find the firmware init sequence that writes them |
-| ~~6~~ | ~~**The 512 MiB C++ bench point (1,646 GB/s)** — outlier, two untested explanations.~~ | **CLOSED — RESOLVED 2026-10-11.** The figure was **wrong for two independent reasons**: a **per-repetition `launch → sync`** wall time read as a device time (bench median **622.1 µs** against a device union of **530.5 µs**, a ~90 µs per-rep overhead; the **union is identical** whether you sync once or per rep), **and** a **4.6 % arithmetic slip** (`1,073,741,824 / 0.6221 ms` = **1,726**, not 1,646). Corrected value: **2,023 GB/s**, and the curve is **monotone in size**. The 2-D-vs-1-D shape hypothesis is **refuted** (0.03 % apart). See §1.6. | — **done.** *The remaining DMA gap is **below 16 MB**, where we have **no DMA-engine measurement** — and the TPC/GEMV cliff must not be substituted for it.* |
+| ~~6~~ | ~~**The 512 MiB C++ bench point (1,646 GB/s)** — outlier, two untested explanations.~~ | **CLOSED — RESOLVED 2026-10-11.** The figure was **wrong for two independent reasons**: a **per-repetition `launch → sync`** wall time read as a device time (bench median **622.1 µs** against a device union of **530.5 µs**, a ~90 µs per-rep overhead; the **union is identical** whether you sync once or per rep), **and** a **4.6 % arithmetic slip** (`1,073,741,824 / 0.6221 ms` = **1,726**, not 1,646). Corrected value: **2,023 GB/s**, and the curve is **monotone in size**. The 2-D-vs-1-D shape hypothesis is **refuted** (0.03 % apart). See {numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`. | — **done.** *The remaining DMA gap is **below 16 MB**, where we have **no DMA-engine measurement** — and the TPC/GEMV cliff must not be substituted for it.* |
 | 7 | **The MME rate's absolute value — a 2× unit ambiguity** | open | the artifact's own label reads "215 TFLOPS" where the arithmetic gives 430; settling the unit convention settles the number |
 | 8 | **The MME rate at shapes other than the 4096³ family** | open | a rate sweep across shapes, each arm asserting `device_busy ≥ 80 %` |
 | 9 | **`per_op_cost`** — the per-op fixed cost term | open; **we found no definition of one** | a direct measurement; four candidate meanings exist, three orders of magnitude apart |
 | 10 | **Whether one process driving several devices keeps the tid windows** | open | one short run on a multi-device view, checking the three tid sets |
-| 11 | **The measured graph count vs the O(N × buckets) prediction** — §1.4.3 states the arithmetic; we have not checked a real model's executed-graph count against it in this chapter's sources | open | count **distinct compiled graphs executed per step** on a real model and compare against `shapes × layer constants`. This is the check that turns §1.4.3 from an arithmetic into a diagnostic |
-| 12 | **Whether the module-id table also restricts the driver's unpinned choice** (§1.10). The binary analysis finds the PT-bridge's by-type function does not consult it, but that is **INFERRED**, not measured, the driver/thunk level is **not settled**, and the unset path is otherwise documented as "first free module". | open — the two-process arm we have (two unpinned processes, watching which modules they take) used the container's **full** table, so it cannot separate the table from the container's `--device` cgroup | a **discriminating** arm: a per-job `HABANA_VISIBLE_MODULES` that *excludes* a cgroup-exposed module, with **no** pin, watching which modules the two processes take (`hl-smi -Q index,module_id,memory.used -f csv,nounits`) |
+| 11 | **The measured graph count vs the O(N × buckets) prediction** — {numref}`sec-the-graph-count-multiplies-layer-constant-shape` states the arithmetic; we have not checked a real model's executed-graph count against it in this chapter's sources | open | count **distinct compiled graphs executed per step** on a real model and compare against `shapes × layer constants`. This is the check that turns {numref}`sec-the-graph-count-multiplies-layer-constant-shape` from an arithmetic into a diagnostic |
+| 12 | **Whether the module-id table also restricts the driver's unpinned choice** ({numref}`sec-device-identity-and-pinning`). The binary analysis finds the PT-bridge's by-type function does not consult it, but that is **INFERRED**, not measured, the driver/thunk level is **not settled**, and the unset path is otherwise documented as "first free module". | open — the two-process arm we have (two unpinned processes, watching which modules they take) used the container's **full** table, so it cannot separate the table from the container's `--device` cgroup | a **discriminating** arm: a per-job `HABANA_VISIBLE_MODULES` that *excludes* a cgroup-exposed module, with **no** pin, watching which modules the two processes take (`hl-smi -Q index,module_id,memory.used -f csv,nounits`) |
 
 **Two kinds of negative, and they are not the same.** Items **1** and **2** were *"we could not
 complete the check"* — the lookup that would have answered them failed, so they carried **no
-information either way** and could not be read as a vendor statement. **Both are now closed (§1.7),
+information either way** and could not be read as a vendor statement. **Both are now closed ({numref}`sec-the-cost-models-and-their-error-signs`),
 and the lesson survives the closure:** what ended them was looking in a *different library* from the
 one we had been searching, which is what "we could not complete the check" had been telling us. The
 rest of the register is *"we looked, and the answer is not in the sources we have"*.
@@ -1137,5 +1153,5 @@ loudly** rather than sharing it.
     model is an O(N × buckets) graph count **by construction**; check a count against that
     arithmetic before treating it as a bug.
 
-**Next:** [Chapter 2 — Optimizing small programs and regions](02-regions.md) takes the engine model
+**Next:** {doc}`02-regions` takes the engine model
 above and derives the rules for making independent work actually run at the same time.

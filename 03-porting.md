@@ -1,4 +1,4 @@
-# 3. Porting a large language model to HPU
+# Porting a large language model to HPU
 
 **Status: draft.** Tags follow the manual's convention — **MEASURED** / **ASSUMED** / **INFERRED** /
 **UNKNOWN**. Where we did not measure something, this chapter says **UNKNOWN** and says what would
@@ -26,35 +26,37 @@ are not evidence about this one.
 `src/load_and_decode/engine.py`, and its two lines do **not** share a date — `VLLM_SKIP_WARMUP` has been
 there since 2026-09-03, `VLLM_T_COMPILE_DYNAMIC_SHAPES` only since the **2026-09-21** harness commit — so
 the qualifier is a **date**: engine figures older than **2026-09-21** are **not** covered by the
-dynamic-shapes half (§3.10 item 26). **Quote these figures with that configuration**: the default path is a
+dynamic-shapes half ({numref}`sec-the-porting-checklist` item 26). **Quote these figures with that configuration**: the default path is a
 latent defect, not a measured alternative.
 
 **The one-line thesis.** **Prefill and decode bind on different resources, and the doctrine inverts
 between them.** A port that is tuned for one will be mistuned for the other. Get the binding resource
 right for each phase before optimising anything inside it.
 
-**Example code** for this chapter is in [`examples/03-porting/`](examples/03-porting/). Those files
+**Example code** for this chapter is in [`examples/03-porting/`](examples/03-porting/README.md). Those files
 are **annotated sketches, not tested code** — they are written to show the shape of the thing and
 where the hazards are.
 
 ---
 
-## 3.0 The porting order
+(sec-the-porting-order)=
+## The porting order
 
 Do these in this order. Each step's output is the next step's precondition, and doing them out of
 order is how you end up optimising a term that is not the largest one.
 
 | # | step | why it is here | section |
 |---|---|---|---|
-| 1 | **Pin devices and get a reproducible single-rank baseline.** | Everything downstream is a comparison. A mis-pinned run invalidates it, and a pin set must be a **partition** — a module is acquired exclusively, so two jobs cannot share one (§3.7). | §3.7 |
-| 2 | **Establish the *floor* for your model at your shapes.** Compute it from the config and the checkpoint headers, not from a trace. | It tells you which term is largest *before* you write any code. | §3.1 |
-| 3 | **Classify each phase: compute-bound or weight-read-bound.** Prefill is M ≫ 1; decode at bs=1 is weight-read. | The doctrine inverts; the wrong choice optimises nothing. | §3.1 |
-| 4 | **Get the quantization formats right at load time.** | Format bugs are silent, and one class of them is unrecoverable. | §3.4 |
-| 5 | **Get the graph structure right: few regions, no dataflow-edge surprises, watch the specialization count.** | Graph breaks and specialization both cost, and they are hard to retrofit. | §3.5 |
-| 6 | **Only then price optimisations, in `merged` (device occupancy).** | Summed kernel time is not the quantity that moves the wall. | §3.6 |
-| 7 | **Keep a dead-end register** so nobody re-walks a closed path. | §3.8 — ours is 15 entries long. | §3.8 |
+| 1 | **Pin devices and get a reproducible single-rank baseline.** | Everything downstream is a comparison. A mis-pinned run invalidates it, and a pin set must be a **partition** — a module is acquired exclusively, so two jobs cannot share one ({numref}`sec-multi-device-pinning-and-concurrent-processes`). | {numref}`sec-multi-device-pinning-and-concurrent-processes` |
+| 2 | **Establish the *floor* for your model at your shapes.** Compute it from the config and the checkpoint headers, not from a trace. | It tells you which term is largest *before* you write any code. | {numref}`sec-prefill-and-decode-bind-on-different-resources` |
+| 3 | **Classify each phase: compute-bound or weight-read-bound.** Prefill is M ≫ 1; decode at bs=1 is weight-read. | The doctrine inverts; the wrong choice optimises nothing. | {numref}`sec-prefill-and-decode-bind-on-different-resources` |
+| 4 | **Get the quantization formats right at load time.** | Format bugs are silent, and one class of them is unrecoverable. | {numref}`sec-quantization-formats-and-their-hazards` |
+| 5 | **Get the graph structure right: few regions, no dataflow-edge surprises, watch the specialization count.** | Graph breaks and specialization both cost, and they are hard to retrofit. | {numref}`sec-specialization-and-graph-count-what-it-means-for-a-deep-mode` |
+| 6 | **Only then price optimisations, in `merged` (device occupancy).** | Summed kernel time is not the quantity that moves the wall. | {numref}`sec-what-actually-bounds-a-decode-step` |
+| 7 | **Keep a dead-end register** so nobody re-walks a closed path. | {numref}`sec-the-dead-end-register` — ours is 15 entries long. | {numref}`sec-the-dead-end-register` |
 
-### 3.0.1 The method: replace SPANS, not kernels
+(sec-the-method-replace-spans-not-kernels)=
+### The method: replace SPANS, not kernels
 
 **This is the most reusable thing in this chapter, and it is the method the order above assumes at
 steps 5 and 6.** It is a *strategy for choosing what to rewrite* — stated separately from any fact
@@ -66,7 +68,7 @@ about one model, because it is the part that transfers.
    checkable output — the granularity our own gates already use (`src/gates/step*.py`), and that is
    not a coincidence: **a step you can validate in isolation is a step you can replace in isolation.**
 2. **Rank sub-sequences by marginal.** Find the slow **contiguous span** — steps 3, 4, 5 of a 1..10
-   task — and rank candidate spans by what replacing each would buy. **Price the marginal the way §3.6
+   task — and rank candidate spans by what replacing each would buy. **Price the marginal the way {numref}`sec-what-actually-bounds-a-decode-step`
    prices everything: in `merged` (device occupancy), not in summed step cost.** The premise of a span
    is that its cost is not the sum of its parts, so a ranking built from per-step costs will mis-rank —
    and a span's own marginal is **not** simply its summed time either, because removing a span changes
@@ -84,7 +86,7 @@ about one model, because it is the part that transfers.
 **This is the part that took us longest to see, and the part most likely to cost you a candidate for
 the wrong reason.**
 
-**A signature — an op's input/output contract: arity, dtypes, shapes, layout (§3.3.4 is our worked
+**A signature — an op's input/output contract: arity, dtypes, shapes, layout ({numref}`sec-the-operand-contract-this-is-what-a-fused-producer-must-sati` is our worked
 instance of one) — is not a property of the kernel being replaced. It is a property of the boundary you
 chose to replace at** — and that boundary is *yours to move*. A hard-coded input count in a glue layer
 reads like a property of the hardware. It is not. **It is a property of replacing exactly one node**,
@@ -162,21 +164,23 @@ the span.**
 > ⚠ **What is missing here, stated rather than smoothed over: for a span that crosses an accumulation we
 > have no ulp-based acceptance criterion at all — by decision, not by omission.** The instrument adopted
 > for that case is a **paired-differential** fidelity measure plus a **decision-level** one, rather than a
-> tighter local histogram (`notes/numeric-acceptance.md` §3.1–§4). **For an admissible span the method is
+> tighter local histogram (`notes/numeric-acceptance.md` {numref}`sec-prefill-and-decode-bind-on-different-resources`–§4). **For an admissible span the method is
 > the histogram plus the step count plus a per-step attribution; the acceptance bound is a judgement made
 > against those three, not a number that falls out of them.** Treat any span bound presented without that
 > reasoning as unverified.
 
 ---
 
-## 3.1 Prefill and decode bind on different resources
+(sec-prefill-and-decode-bind-on-different-resources)=
+## Prefill and decode bind on different resources
 
-### 3.1.1 Decode at bs=1 is weight-read bound — the floor
+(sec-decode-at-bs-1-is-weight-read-bound-the-floor)=
+### Decode at bs=1 is weight-read bound — the floor
 
 At batch size 1, every GEMM in the step has **M = 1**. A GEMV reuses each weight element exactly
 once, so its arithmetic intensity is `2 / bytes_per_element` — 2.0 FLOP/B for fp8, 4.0 for fp4, 1.0
 for bf16. **The operation is weight-bandwidth-bound by construction.** **INFERRED** (from M = 1
-arithmetic; the measured confirmation is §3.2).
+arithmetic; the measured confirmation is {numref}`sec-the-m-1-gemv-ceiling-is-hbm-and-it-has-a-cliff`).
 
 So the useful pre-code exercise is: *how many bytes must cross HBM to advance one decode step, and
 how long is that at the achievable bandwidth?*
@@ -222,7 +226,7 @@ how long is that at the achievable bandwidth?*
 **Two caveats on the floor, both real:**
 
 - **It costs every byte at the TPC *stream* envelope (2,147 GB/s).** Any byte actually carried by the
-  **DMA engine in the 16–64 MB band** should be costed at **~1,776 GB/s — ~17 % slower** (§3.2.2).
+  **DMA engine in the 16–64 MB band** should be costed at **~1,776 GB/s — ~17 % slower** ({numref}`sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h`).
   **MEASURED.**
 - **The per-card figure assumes a balanced partition.** With plain expert-parallel dispatch the routed
   experts land on the cards binomially and the **busiest** card sets the wall:
@@ -230,7 +234,8 @@ how long is that at the achievable bandwidth?*
   **INFERRED [DSv4F]**. *This is a general porting point: **the floor is per card, and an unbalanced
   dispatch can be worth +22 % on it before you optimise anything.***
 
-### 3.1.2 The FLOPs term — check whether it binds before you optimise it
+(sec-the-flops-term-check-whether-it-binds-before-you-optimise-it)=
+### The FLOPs term — check whether it binds before you optimise it
 
 For each stage compute `AI = flops / bytes`. The FLOPs term binds only if the MME rate
 `R < BW × AI`. **INFERRED.**
@@ -244,7 +249,8 @@ is the attention core, which binds below ~273 TFLOP/s and is 0.001 ms of the flo
 value of doing this arithmetic: it converts "we think it's bandwidth-bound" into a number you can be
 wrong about.
 
-### 3.1.3 Prefill is the opposite
+(sec-prefill-is-the-opposite)=
+### Prefill is the opposite
 
 Prefill runs at **M ≫ 1**, so GEMMs have real arithmetic intensity and the FLOPs term is live.
 **MEASURED** (`0.889 ms/prefill-token` for DSv4F **MEASURED [DSv4F]**).
@@ -259,8 +265,8 @@ saturation target until that ambiguity is settled.** The clock behind it is sour
 is accurate to 0.5 %**. **MEASURED**; the `262144` constant itself is **INFERRED** (it is absent from
 the binary).
 
-**The structural prefill moves follow from the `MAX` rule — **Chapter 2 §2.6** — whose precondition is
-the four-condition overlap law (**Chapter 2 §2.2**):**
+**The structural prefill moves follow from the `MAX` rule — **{numref}`sec-the-max-rule-and-the-precondition-that-makes-it-true`** — whose precondition is
+the four-condition overlap law (**{numref}`sec-the-four-condition-overlap-law`**):**
 
 1. **Co-schedule MME with TPC in one recipe** — they share only HBM, which the MME barely touches
    (13 %), and absorb **82 %** of each other. This is the highest-value prefill scheduling move.
@@ -270,21 +276,22 @@ the four-condition overlap law (**Chapter 2 §2.2**):**
 3. **Keep ops clusterable** or you fragment recipes and lose the `MAX`. **MEASURED** (synthetic C-API
    recipes; the percentages do **not** transfer to a real model).
 
-### 3.1.4 The traffic-amplification ratio — rank spans by *removable bytes*, not milliseconds
+(sec-the-traffic-amplification-ratio-rank-spans-by-removable-byte)=
+### The traffic-amplification ratio — rank spans by *removable bytes*, not milliseconds
 
 > **CORRECTED 2026-10-14 — the first version of this section (commit `6c94851`) gave the KV-slab term
 > as `13.65 GB` and the port's traffic as `35.083 GB/rank/step = 12.5×`, costed at `19.76 ms → 50.6
 > tok/s`. Those figures omitted a whole *population* of the same staging pass — the `ATTN_CORE`
-> launches, §3.6.5 — and are superseded here; the original values are retained in this marker as the
+> launches, {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate` — and are superseded here; the original values are retained in this marker as the
 > record. The corrected figures are `20.3172 GB`, `44.996 GB/rank/step = 16.0×`, `25.35 ms → 39.4
 > tok/s`. The original was **wrong when written**, and *the way it was wrong* is this section's most
 > transferable lesson — see the warrant warning below.**
 
-§3.1.1 gives the model's **irreducible** byte floor. The porting lesson is the ratio between that floor
+{numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor` gives the model's **irreducible** byte floor. The porting lesson is the ratio between that floor
 and what the port **actually moves**:
 
 1. **Build the model's irreducible per-step requirement** — the weights actually read per token (every
-   weight element once at M = 1), the KV read per token, the activations. That is §3.1.1.
+   weight element once at M = 1), the KV read per token, the activations. That is {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`.
 2. **Measure what the port moves** — a byte account of the port's own recipes and materialisation
    passes, per rank per step.
 3. **Divide.** `traffic amplification = port bytes ÷ model bytes`.
@@ -298,25 +305,25 @@ capped by the traffic the kernel is asked to move.
 **And it changes the order you attack spans in.** A span already running at ~99 % of the measured band
 has **no time headroom** — all of its headroom is in the traffic it moves. Rank a span table by
 **milliseconds** and that span sits mid-list; rank it by **removable bytes** and it is the largest item
-on it. This is the byte-side companion of §3.6.4's rule (*price a removal by its leave-one-out, not its
+on it. This is the byte-side companion of {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`'s rule (*price a removal by its leave-one-out, not its
 union*): **a milliseconds-ranked list hides exactly the spans whose cost is traffic rather than time.**
 
 **The worked example — one decode step of the DSv4F port [DSv4F].**
 
 | | GB/step | source |
 |---|---:|---|
-| **model floor** (weights + KV + activations, one pass, batch 1) | **2.8061 /card** — 11.2244 device | §3.1.1's floor, re-derived independently |
+| **model floor** (weights + KV + activations, one pass, batch 1) | **2.8061 /card** — 11.2244 device | {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`'s floor, re-derived independently |
 | **what the port moves** | **44.996 /rank** | the port's own recipes and materialisations |
 | **amplification** | **16.0×** | |
 
-The floor re-derives from the HF `config.json` and the 46 safetensors headers and **reproduces §3.1.1's
+The floor re-derives from the HF `config.json` and the 46 safetensors headers and **reproduces {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`'s
 own numbers — 11.248 GB device, 2.812 GB per card — to 0.2 %, and nine of its ten shares to ≤0.1 pp.**
 At the TPC stream envelope (2,147 GB/s) the floor is **1.307 ms/token**.
 
 > ### ⚠ That cross-check is aimed at the **wrong half of the model** — and that is how the error above survived it
 >
-> §3.1.1 is the **floor**: the model's irreducible requirement. The KV-slab materialisation is **port
-> overhead** and has **no row in §3.1.1 at all**. So the 0.2 % / ≤0.1 pp agreement validates the
+> {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor` is the **floor**: the model's irreducible requirement. The KV-slab materialisation is **port
+> overhead** and has **no row in {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor` at all**. So the 0.2 % / ≤0.1 pp agreement validates the
 > *floor* side of the arithmetic and **cannot, even in principle, see a defect on the *port* side**.
 > The aggregate check that gave this section its confidence was **structurally incapable of catching
 > the mistake it then made** — the thing that was wrong was not in the thing that was checked.
@@ -324,7 +331,7 @@ At the TPC stream envelope (2,147 GB/s) the floor is **1.307 ms/token**.
 > **Two corollaries a port should carry.**
 >
 > - **A number that reproduces against its own generator is not verified.** The port's byte model and
->   the figures above come from the same script, so comparing them is *self-consistency*. The §3.1.1
+>   the figures above come from the same script, so comparing them is *self-consistency*. The {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`
 >   cross-check was the one genuinely external test — and it was aimed at the other half of the model.
 > - **When you build a warrant, say which half it covers.** "The floor agrees" is not "the port's byte
 >   account agrees", and only the second would have caught this.
@@ -346,16 +353,16 @@ short of it** — the more useful reading, because it tells you the gap is real 
 |---|---:|---|
 | KV-slab staging, `ATTN_PREAMBLE` | 13.6506 | 43 launches × 158.7 MB × 2 (round trip) |
 | KV-slab staging, `ATTN_CORE` | **+6.6666** | 21 launches × 158.7 MB × 2 — **the population the first version omitted** |
-| kexp read by the dequant | **+3.2464** | the dequant reads the 3.2464 GB int8 `kexp` tensor it was handed (§3.4.6) |
+| kexp read by the dequant | **+3.2464** | the dequant reads the 3.2464 GB int8 `kexp` tensor it was handed ({numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`) |
 | the rest (routed fp4, fp8 write, fp8 GEMM read, attention projections, shared / lm_head / compressor / indexer / HC / router / KV) | 21.4321 | the floor-side terms, unchanged |
 | **TOTAL** | **44.996** | **16.0× the 2.8061 GB/card floor** |
 
 The **`+6.6666` and the `+3.2464` are different terms** and both are real: the `ATTN_CORE` population
-costed at §3.6.5's own per-descriptor size is `25,515 × 130,640 B = 3.333 GB`, which is **close to but
+costed at {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`'s own per-descriptor size is `25,515 × 130,640 B = 3.333 GB`, which is **close to but
 not the same as** the 3.2464 GB the dequant spends re-reading the `kexp` tensor — a coincidence of
 magnitude, not an identity.
 
-**Two population facts, one of which names *which* `43` the byte model means.** §3.6.5's own
+**Two population facts, one of which names *which* `43` the byte model means.** {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`'s own
 per-descriptor arithmetic gives `158,728,192 ÷ 1,215 = 130,640 B`, so `43 × 1,215 = 52,245` and
 `21 × 1,215 = 25,515` descriptors/step, summing to **`77,760 = 64 × 1,215`** — **the `64` is real**. But
 the **`43` is *staging launches*, not `ATTN_PREAMBLE`'s own run count**: the span table reports
@@ -365,7 +372,7 @@ the **descriptor population**, and on populations it is **exact** — the byte s
 in the trace at all.
 
 **The byte/time pairing, because without it the total looks impossible.** `20.3172 GB ÷ 7.7751 ms` would
-be **2.61 TB/s** — above every measured bandwidth in §1.6, and this manual's own rule (*a floor cannot
+be **2.61 TB/s** — above every measured bandwidth in {numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`, and this manual's own rule (*a floor cannot
 exceed its measurement*) says that cannot be right. The resolution is that the two populations have
 **two separate unions**, and they are additive because they are disjoint in time:
 
@@ -392,14 +399,14 @@ model credited it with**.
 
 - **The KV slab is the largest single removable item in the step, and a milliseconds-ranked list puts it
   second.** It is a 20.3172 GB round trip serving **~2.8 MB of useful fp8 KV** — **~7,200× the payload**,
-  one row per page out of a dense `[32768, 2422]` bf16 tensor built per layer-launch (§3.6.5) — and it
+  one row per page out of a dense `[32768, 2422]` bf16 tensor built per layer-launch ({numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`) — and it
   already runs at 98.9 % of the DMA engine's measured envelope, so **no kernel work can buy anything
   here; only moving less can.**
 - **The fp4 dequant's headroom is *not* established, and the earlier "the kernel is done; only its
   traffic is left" is withdrawn.** It is a **TPC** kernel (`fp4_dequant_lutptr_rc_gaudi2`, engine
   `kernel`), so its envelope is the **TPC stream** figure (2,147 GB/s) and not the DMA peak — and its
   implied 1.90 TB/s is **88.4 %** of that, against the dequant's own best single-shape kernel figure of
-  **1,885.7 GB/s** (§3.4.8), which the model's implied rate *exceeds*. **So this section has not shown
+  **1,885.7 GB/s** ({numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`), which the model's implied rate *exceeds*. **So this section has not shown
   that the kernel is at its bandwidth limit rather than its issue limit.** An archived decomposition of
   the **pre-LUT** kernel put **72.7 % of its time in ALU** at 0.95× its own memory bound, and the LUT
   promotion has since changed that kernel — so treat the fp4 row as **traffic worth removing, with a
@@ -407,8 +414,8 @@ model credited it with**.
 
 **Check compute too, so you know traffic is the binding resource.** The step needs **29.14 GFLOP/token**
 — an arithmetic intensity of **2.60 FLOP/B** against the floor — so the FLOPs term binds only below
-**~5.6 TFLOP/s**; against the **430 TFLOP/s** MME rate (§3.1.3) that is a **~77× margin**, and the 2×
-unit ambiguity §3.1.3 flags does not change it (halving the rate still leaves ~38×). **A 16.0× traffic
+**~5.6 TFLOP/s**; against the **430 TFLOP/s** MME rate ({numref}`sec-prefill-is-the-opposite`) that is a **~77× margin**, and the 2×
+unit ambiguity {numref}`sec-prefill-is-the-opposite` flags does not change it (halving the rate still leaves ~38×). **A 16.0× traffic
 amplification against a 77× compute margin is the shape of this port's problem: it is bytes, not FLOPs.**
 
 > **A surprise in the *other* direction: a novel architecture is not automatically a porting
@@ -416,18 +423,18 @@ amplification against a 77× compute margin is the shape of this port's problem:
 > **14.1 MB/step and independent of context** — 32× less than a dense MLA cache at 20 k positions —
 > because both the sliding window (128) and the indexer's `topk` (512) are fixed. **That is measured,
 > not argued: the decode step is flat in context, 78.468 → 78.154 ms from 35 to ~20,000 tokens**
-> (`Archive/by-date/2026-10-14/dsv4-perf-ab/REPORT.md` §3.3). **So build the floor for the architecture
+> (`Archive/by-date/2026-10-14/dsv4-perf-ab/REPORT.md` {numref}`sec-the-moe-path-is-six-materialising-stages-not-four`). **So build the floor for the architecture
 > you have** — a structure that looks expensive (a second compressor, an indexer, a `topk`) can be the
 > reason the floor does not grow with context.
 >
 > **But the chapter now carries two different KV numbers, and they are different quantities — read
-> this before quoting either.** §3.1.1's KV term is **7.19 MB/step**, and **6.88 MB of it is exactly
+> this before quoting either.** {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`'s KV term is **7.19 MB/step**, and **6.88 MB of it is exactly
 > `640 × 512 × 21`** — the window + top-k read counted on the **21 layers that have an indexer** — with
-> the remaining 0.31 MB the indexer's own state *(**INFERRED** — the split is arithmetic; §3.1.1 does
+> the remaining 0.31 MB the indexer's own state *(**INFERRED** — the split is arithmetic; {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor` does
 > not carry the composition)*. The **14.1 MB** here is that same per-layer read
 > (`640 × 512 B`) applied to **all 43 layers** (`640 × 512 × 43`). **The two differ by the layer base,
 > not by a measurement**, and **neither is the full mandatory read**: the 22 layers without an indexer
-> read the window (`128 × 512 B`) rather than a top-k of 512, which §3.1.1 does not carry and the
+> read the window (`128 × 512 B`) rather than a top-k of 512, which {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor` does not carry and the
 > 43-layer count over-applies the top-k to. A layer-aware count therefore sits **between** them. **Both
 > tabulate to 0.1 % of the floor — which is exactly why the ≤0.1 pp share test that validates the floor
 > cannot see a 1.96× difference between them**, and why the 32× above should be read as a floor on the
@@ -458,9 +465,9 @@ this port: 16.0× down to 1.0×.
 **Bounds on all of this, because the section should not read as more precise than it is.**
 
 - **44.996 GB is a *lower* bound.** It uses only the roofline's own per-event byte sources plus the two
-  terms the trace shows exist and the model omitted. **If §3.4.6's six-stage MoE model is right about
+  terms the trace shows exist and the model omitted. **If {numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s six-stage MoE model is right about
   the code path**, the port total is **53.92 GB/rank/step = 19.2×** — **22.27** (the non-MoE side; the
-  port's routed-expert terms total 22.72) **+ 31.65** (§3.4.6's MoE path: its 44.64 less the
+  port's routed-expert terms total 22.72) **+ 31.65** ({numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s MoE path: its 44.64 less the
   uncorroborated 12.99 GB `cat`). **⇒ the port's traffic is not determined
   to better than a factor of ~1.2 (44.996 vs 53.92) by the accounting that exists** — quote the range,
   not a point.
@@ -474,7 +481,8 @@ this port: 16.0× down to 1.0×.
   model on one box. The *shapes* of the argument are the general part: build the floor, measure the
   port, divide, and rank by removable bytes.
 
-### 3.1.5 Batch size > 1 on a *sparse* model does not amortise the way a dense one does
+(sec-batch-size-1-on-a-sparse-model-does-not-amortise-the-way-a-d)=
+### Batch size > 1 on a *sparse* model does not amortise the way a dense one does
 
 Everything above is **bs = 1**. The obvious next move — raise the batch, read the same weights once
 and serve N tokens — is right in form and much weaker in degree on a MoE, and the reason is worth
@@ -515,7 +523,7 @@ identical within 1 %** at every row count. And the routed MoE's own row scaling 
 the term is fixed per **bucket**, the thing to attack is whatever is fixed per bucket: the compiled
 graph's own cost at that bucket, not the expert union. **More rows inside a bucket is free; crossing
 into the next bucket is what costs.** Before choosing a batching change, read `merged` **per token**
-at the batch sizes you care about (§3.6.1) *and* which bucket each maps to — a change that keeps you
+at the batch sizes you care about ({numref}`sec-the-two-term-relation`) *and* which bucket each maps to — a change that keeps you
 inside a bucket has bought nothing however much summed work it moved, and a change that moves you
 across one has bought a step.
 
@@ -525,14 +533,16 @@ manual carries **no** batch-scaling curve at all is now superseded: it carries o
 on a parallel port's code state, and it is not ours. *(That port separately reports **10.6 / 28.4 /
 35.2 ms/step** at bs 1 / 2 / 4 on a **different arm** of the same port — the same bucket-shaped curve
 from a different code state, and not directly comparable to the 10.4 / 25.9 / 32.5 above. Quote one
-or the other, not a mix. See also §3.1.1's independent-corroboration note for that source's
+or the other, not a mix. See also {numref}`sec-decode-at-bs-1-is-weight-read-bound-the-floor`'s independent-corroboration note for that source's
 accounting.)*
 
 ---
 
-## 3.2 The M = 1 GEMV ceiling is HBM — and it has a cliff
+(sec-the-m-1-gemv-ceiling-is-hbm-and-it-has-a-cliff)=
+## The M = 1 GEMV ceiling is HBM — and it has a cliff
 
-### 3.2.1 The measured curve, and the cliff
+(sec-the-measured-curve-and-the-cliff)=
+### The measured curve, and the cliff
 
 `[1,4096] @ [4096,N]` bf16, span = per-launch span (a launch is bounded by its **slowest** MME view,
 not the median — the median understates a memory-bound launch). **MEASURED**
@@ -550,7 +560,8 @@ Below ~16 MB of traffic it collapses.** **MEASURED**
 launch/latency, not bandwidth, and the loss is large (1.14 vs 1.94 TB/s at the two nearest points).
 **MEASURED**
 
-### 3.2.2 The cliff is a TPC/GEMV phenomenon — the DMA engine does NOT have it
+(sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h)=
+### The cliff is a TPC/GEMV phenomenon — the DMA engine does NOT have it
 
 This is a scope correction we had to make, and it matters because the naive reading is *"small
 transfers are slow on this hardware"*, which is **false**.
@@ -594,9 +605,10 @@ bytes through the DMA engine instead of the TPCs costs 14–24 %"* — is WITHDR
 >    **MEASURED.** *Artifact: `Archive/by-date/2026-10-11/dma_open_items/OPEN-ITEMS-c2-and-512MiB.md`
 >    §2 (the four-cell arm `d2b.py`, the overhead harness `d2b_ovh.py`, the pre-committed falsifier
 >    `D2b_PRE_COMMITTED_FALSIFIER.md`).* **⇒ Do not carve an outlier out of this curve.** Full
->    treatment, including how the wrong point survived four passes: **Chapter 1**.
+>    treatment, including how the wrong point survived four passes: **{doc}`01-basics`**.
 
-### 3.2.3 The general lesson
+(sec-the-general-lesson)=
+### The general lesson
 
 **Bandwidth on this hardware is size-dependent, and different engines have different size behaviour.
 A bandwidth figure without its size is not a figure.** This is why the manual's convention is to quote
@@ -604,13 +616,15 @@ the size with every rate. **MEASURED**
 
 ---
 
-## 3.3 The MoE path is SIX materialising stages, not four
+(sec-the-moe-path-is-six-materialising-stages-not-four)=
+## The MoE path is SIX materialising stages, not four
 
 This is a porting-relevant counting error. A routed-expert path "obviously" has four stages —
 gather, dequantize, concatenate, GEMM. On this stack it has **six**, and the two that get forgotten
 are the ones that multiply the op count.
 
-### 3.3.1 The chain
+(sec-the-chain)=
+### The chain
 
 Read from the source. **source read** (the DSv4F implementation)
 
@@ -652,7 +666,8 @@ looks like a detail and it is one of the largest op-count items in the whole ste
 > failure itself is not logged anywhere a reader can open** — treat that half as inherited, not as a
 > measurement.)*
 
-### 3.3.2 The measured cost, per stage [DSv4F]
+(sec-the-measured-cost-per-stage-dsv4f)=
+### The measured cost, per stage [DSv4F]
 
 Two frames: **F2** = whole-trace ÷ 4 steps; **F1** = the decode window. **MEASURED [DSv4F]**
 
@@ -671,7 +686,8 @@ Two frames: **F2** = whole-trace ÷ 4 steps; **F1** = the decode window. **MEASU
 **⇒ The path's op count is 3.4× the three named kernels.** If your port's accounting counts only the
 kernels you wrote by hand, you will undercount the path by that factor.
 
-### 3.3.3 `fp8_gemm_v2` is 2-D only ⇒ a loop over experts
+(sec-fp8gemmv2-is-2-d-only-a-loop-over-experts)=
+### `fp8_gemm_v2` is 2-D only ⇒ a loop over experts
 
 `torch.ops.hpu.fp8_gemm_v2(A, trans_A, B, trans_B, D, out_dtype, A_scale_inv, B_scale_inv, bias,
 accumulate) -> Tensor` takes **2-D tensors**. It does **not** batch. So a batched expert GEMM becomes
@@ -684,13 +700,14 @@ step.** **MEASURED [DSv4F]**
 - **A TPC kernel cannot replace this GEMM** — an MME GEMM is what you want for the arithmetic.
 - **The dispatch count of the consumer scales with the expert count**, so a fused producer that emits
   one operand for all G experts still needs G GEMM calls.
-- **The op requires a *materialised* operand** (see §3.3.4) — there is no producer hook.
+- **The op requires a *materialised* operand** (see {numref}`sec-the-operand-contract-this-is-what-a-fused-producer-must-sati`) — there is no producer hook.
 
-### 3.3.4 The operand contract (this is what a fused producer must satisfy)
+(sec-the-operand-contract-this-is-what-a-fused-producer-must-sati)=
+### The operand contract (this is what a fused producer must satisfy)
 
 Per expert, per weight, `fp8_gemm_v2` needs:
 
-1. **dtype** `float8_e4m3fn` — consumed with HPU's fp8 **code** semantics, ceiling **240** (§3.4);
+1. **dtype** `float8_e4m3fn` — consumed with HPU's fp8 **code** semantics, ceiling **240** ({numref}`sec-quantization-formats-and-their-hazards`);
 2. **shape** `[N, K]`, 2-D, **row-major contiguous** — consumed with `trans_B=True`, so **the last
    dim is the contraction dim**;
 3. **`B_scale_inv=None`** — i.e. the operand must be **scale-free**: the per-32-group e8m0 scale is
@@ -751,7 +768,8 @@ relying on it.
 > into a `DmaBroadcast` node; only a **size-1** exponent dim compiles to **0** DMA. **MEASURED**
 > *(same artifact.)*
 
-### 3.3.5 DEAD END: "remove the `cat`"
+(sec-dead-end-remove-the-cat)=
+### DEAD END: "remove the `cat`"
 
 This one is worth recording in full because it looks like an easy win and it is not.
 
@@ -804,7 +822,8 @@ This one is worth recording in full because it looks like an easy win and it is 
 > not assert its precondition and it changed the engine mix). **Do not spend a run on it.** Recorded
 > here so nobody re-walks it. **MEASURED**
 
-### 3.3.6 What the MoE path is *already* doing right (so you don't "fix" it)
+(sec-what-the-moe-path-is-already-doing-right-so-you-don-t-fix-it)=
+### What the MoE path is *already* doing right (so you don't "fix" it)
 
 - **The MoE path is already ONE multi-engine recipe per layer**, carrying **66–67 % of device time**,
   with the dequant and the GEMM **already sharing ONE submission** (172 launches carry both under one
@@ -820,17 +839,18 @@ This one is worth recording in full because it looks like an easy win and it is 
 are the **ALU** and the **materialised traffic**. Check your own port's structure before assuming
 either.
 
-**And before re-implementing any of this by hand, read §3.4.7:** the vendor ships a fused MXFP4 MoE op
+**And before re-implementing any of this by hand, read {numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`:** the vendor ships a fused MXFP4 MoE op
 (`torch.ops.hpu.mixture_of_experts.mxfp4_fused_weights`) that collapses the six stages above into one,
 with a measured conformance table for whether it is a drop-in for *your* model. (For DSv4F it is not —
 the activation is the wrong shape.)
 
 ---
 
-## 3.4 Quantization formats and their hazards
+(sec-quantization-formats-and-their-hazards)=
+## Quantization formats and their hazards
 
 **This is the section most likely to cost you a week.** Format bugs here are silent, and one class is
-**unrecoverable**. *(§3.4.1 — what the device's fp8 actually *is* — was carried as an UNKNOWN in the
+**unrecoverable**. *({numref}`sec-what-the-device-s-fp8-actually-is-settled` — what the device's fp8 actually *is* — was carried as an UNKNOWN in the
 first draft and is now **SETTLED** by measurement. Read it before anything else in this section: the
 wrong format *name* gives the wrong poison set, inverted.)*
 
@@ -841,7 +861,8 @@ wrong format *name* gives the wrong poison set, inverted.)*
 > **Nothing here depends on a source a reader cannot reach**: every claim is also stated in full
 > inline.
 
-### 3.4.1 What the device's fp8 actually is — **SETTLED**
+(sec-what-the-device-s-fp8-actually-is-settled)=
+### What the device's fp8 actually is — **SETTLED**
 
 > **HPU's fp8 is `e4m3fn` CODES (bias 7) truncated at 240. It is NOT `e4m3fnuz`.**
 >
@@ -946,7 +967,7 @@ is carried **in the scale tensor**, per op.
   `EXP_BIAS_SETS[(GAUDI2, torch.float8_e4m3fn)] = [3, 7, 11, 15]`.
 - **The vendor docs describe our measured *default* byte-for-byte** — the vendor's
   model-troubleshooting material: *"S.1110.111 = 240.0"*, *"Encoding for INF (S.1111.000)"*,
-  *"more encoding for NaN (S.1111.{001..111})"*. That is exactly the table in §3.4.1. *(⚠ We could
+  *"more encoding for NaN (S.1111.{001..111})"*. That is exactly the table in {numref}`sec-what-the-device-s-fp8-actually-is-settled`. *(⚠ We could
   not resolve a fetchable URL for that page in the current public docs set — recorded rather than
   papered over. The table it agrees with is measured on the device, so nothing here rests on it.)*
 
@@ -1027,14 +1048,14 @@ is carried **in the scale tensor**, per op.
 > format *name*.
 
 **Provenance — which is which.**
-- The **`e4m3fn`-declared decode table** (§3.4.1's measured decode values, and the 14-code set) is
+- The **`e4m3fn`-declared decode table** ({numref}`sec-what-the-device-s-fp8-actually-is-settled`'s measured decode values, and the 14-code set) is
   **archive-sourced** — it was measured earlier and archived.
 - The **`e4m3fnuz`-specific facts** (facts 1 and 2, and the encoder codes) came from **one new minimal
   device probe** (~11 s, one process, no vLLM), run because the question was **not answerable from the
   archive**.
 - The **engine-independence comparison** (fact 4) came from a **second new device probe** (~11 s, one
   process, no vLLM), with its own calibration gates and a post-graph dump of the same run.
-- The **e8m0 scale histogram** (§3.4.5) was **CPU-only** over the checkpoint — no device.
+- The **e8m0 scale histogram** ({numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`) was **CPU-only** over the checkpoint — no device.
 
 The **three new measurements** are disclosed rather than presented as archive-sourced. The
 **vendor-sourced claims** (the selectable exponent bias and the e8m0 byte-255 definition) are cited
@@ -1043,20 +1064,22 @@ inline to the vendor's own source, the vendor's documentation, and a public form
 Device hygiene for both device probes: one HPU, no vLLM, `GC_KERNEL_PATH` untouched, all four AIPs at
 the 768 MiB / 0 % idle baseline before and after.
 
-### 3.4.2 The conversion, and the wrapper that implements it
+(sec-the-conversion-and-the-wrapper-that-implements-it)=
+### The conversion, and the wrapper that implements it
 
 The standard conversion that makes checkpoint fp8 valid on Gaudi 2 multiplies **fp8 weights by 0.5**
 and **fp32 scales by 2.0**. The real (dequantized) value is preserved while the fp8 bit pattern is
 **range-fitted into the device's representable range** — i.e. the checkpoint's top bin (`0x78–0x7E` /
-`0xF8–0xFE`, §3.4.1) is moved out of the device's reserved `E=15` bin. **It is NOT an
-`e4m3fn → e4m3fnuz` format conversion** — see the warning in §3.4.1. **This is a compensation for the
-DEFAULT exponent bias (7); a port that selects another bias needs its own analysis (§3.4.1).**
+`0xF8–0xFE`, {numref}`sec-what-the-device-s-fp8-actually-is-settled`) is moved out of the device's reserved `E=15` bin. **It is NOT an
+`e4m3fn → e4m3fnuz` format conversion** — see the warning in {numref}`sec-what-the-device-s-fp8-actually-is-settled`. **This is a compensation for the
+DEFAULT exponent bias (7); a port that selects another bias needs its own analysis ({numref}`sec-what-the-device-s-fp8-actually-is-settled`).**
 **MEASURED**
 
 See [`examples/03-porting/fp8_scale_adjustment.py`](examples/03-porting/fp8_scale_adjustment.py) for
 the annotated wrapper logic.
 
-### 3.4.3 The order-criticality — READ THIS TWICE
+(sec-the-order-criticality-read-this-twice)=
+### The order-criticality — READ THIS TWICE
 
 **The halving is safe by LAYOUT, not by design.** It works **only** because it happens on a
 **host/checkpoint tensor**, before the value ever meets the device decoder.
@@ -1081,9 +1104,10 @@ moves with the data while the structural property does not), (b) **ambiguous** (
 `e4m3fn` NaN and `0x78` a legitimate checkpoint code, so it cannot distinguish a genuine NaN from a
 collapse), and (c) **detect-only and too late**. Keep it as a cheap **backstop** if you like — but the
 checkpoint **legitimately contains** the poison bytes, so a scan can never be the thing that *prevents*
-the hazard (§3.4.1). **MEASURED / INFERRED**
+the hazard ({numref}`sec-what-the-device-s-fp8-actually-is-settled`). **MEASURED / INFERRED**
 
-### 3.4.4 The e8m0 expert-scale raw-uint8 bug — and its fix
+(sec-the-e8m0-expert-scale-raw-uint8-bug-and-its-fix)=
+### The e8m0 expert-scale raw-uint8 bug — and its fix
 
 **A concrete instance of the class above, found the hard way.** **MEASURED**
 
@@ -1095,7 +1119,7 @@ the hazard (§3.4.1). **MEASURED / INFERRED**
   into a real scale.** Then the `× 2.0` applies correctly.
 - **⚠ The naive decode just given is itself wrong at one byte, and this is the site where it lives.**
   `2 ** (byte − 127)` returns a finite value at `b = 255`, where the format says **NaN**. That is the
-  defect in §3.4.5 — and this load path is one of the **two live** sites it was fixed at. **A port
+  defect in {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` — and this load path is one of the **two live** sites it was fixed at. **A port
   should route this decode through a helper that RAISES on 255** rather than paste the one-liner.
 - **Do NOT** re-add CPU dequant/requant hacks, and **do NOT** force the MoE onto a different
   execution path. The native path works once the expert scale bytes are decoded. **MEASURED**
@@ -1104,13 +1128,14 @@ the hazard (§3.4.1). **MEASURED / INFERRED**
 in a checkpoint can arrive as raw exponent bytes.** Inspect every scale tensor's dtype at load and
 handle the byte case explicitly. **INFERRED**
 
-### 3.4.5 fp4 — fold the scale, and the layout becomes free
+(sec-fp4-fold-the-scale-and-the-layout-becomes-free)=
+### fp4 — fold the scale, and the layout becomes free
 
 For MXFP4 expert weights:
 
 - **The per-32-group e8m0 scale is an exact power of two**, so it can be **folded into the fp8
   exponent** inside the dequant kernel (it adds `k` to the exponent field). The emitted fp8 operand is
-  then **scale-free**, which is exactly what `fp8_gemm_v2` requires (§3.3.4). **MEASURED**
+  then **scale-free**, which is exactly what `fp8_gemm_v2` requires ({numref}`sec-the-operand-contract-this-is-what-a-fused-producer-must-sati`). **MEASURED**
 - **Folding it is not optional if you want to use `fp8_gemm_v2`** — the op has no 2-D block-scale
   input.
 - **The output layout is modellable, and it is a chunk interleave**: the kernel emits `o0` = the
@@ -1159,7 +1184,7 @@ For MXFP4 expert weights:
 
 The kernel folds the scale by **adding `k` to the exponent field** and does **not** clamp the upper
 end. Two ways that could bite: the folded exponent `t = exp + k` reaching **15** (the reserved bin,
-§3.4.1) would emit a **poison byte**, and `t ≥ 16` would overflow the 4-bit exponent field into the
+{numref}`sec-what-the-device-s-fp8-actually-is-settled`) would emit a **poison byte**, and `t ≥ 16` would overflow the 4-bit exponent field into the
 sign bit. **We checked whether it can actually happen, and it cannot — on this checkpoint.**
 
 **Exhaustive scan of every e8m0 scale byte in the checkpoint** (not a sample). **MEASURED, CPU-only**
@@ -1182,7 +1207,7 @@ sign bit. **We checked whether it can actually happen, and it cannot — on this
 > with `amax ≥ ~768` in any block.
 >
 > **Recommendation (now adopted): add the `t ≥ 15` upper clamp anyway.** It is cheap, and the failure
-> mode is **silent** (a poison byte in the operand, §3.4.1). Defensive work, not a bug fix.
+> mode is **silent** (a poison byte in the operand, {numref}`sec-what-the-device-s-fp8-actually-is-settled`). Defensive work, not a bug fix.
 
 **And the `t ≥ 16` failure mode is worse than "a poison byte": it is a silent WRONG NUMBER.**
 Measured on the consumer: `t = 16, mant = 0` emits `0x80`, which the HPU decodes as **`−0.0` — i.e.
@@ -1253,7 +1278,7 @@ fact.
 > already said the byte range is `[118, 127]`, i.e. it *contains* a byte whose scale is `2⁰ = 1.0`
 > (⇒ 32×) — that one lives under the **uninstantiated** `mtp.` head, which is why the two figures
 > differ. **The assertion itself is correct and passes; only the stated margin was wrong. MEASURED**
-> *(`Archive/by-date/2026-10-12/fp4-op-contract/` — `scale_hist.py`, `scale_extremes.py`, REPORT §5.1.)*
+> *(`Archive/by-date/2026-10-12/fp4-op-contract/` — `scale_hist.py`, `scale_extremes.py`, REPORT {numref}`sec-the-failure-measured`.)*
 > Note it is also a **per-layer** quantity at runtime (`_v4_load_routed_experts` runs once per MoE
 > layer), so a single checkpoint-wide number is the wrong *shape* for it as well.
 
@@ -1386,7 +1411,7 @@ error is left in the safe direction and bounded. Recorded so nobody re-derives i
 > the `2⁻⁹ → 0` change is **below the model's bf16 output resolution**, even though the tie cells are
 > demonstrably reached; the 954-of-65,536 block divergence above is the same correction seen through
 > **synthetic activations and forced routing**. Full statement, including why the two relative-error
-> columns must be quoted together: **§3.4.8**.
+> columns must be quoted together: **{numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`**.
 
 The upper clamp above guards `t = exp + k` **above**. The same expression is unguarded **below**, and
 the subnormal branch is where it shows:
@@ -1419,7 +1444,7 @@ byte is compared against the correctly-rounded (RNE, 240-ceiling) `e4m3fn(fp4_va
   reaches 1.3e36 at `k = -128`. **8 of the 1656 cells are exact ties** (true value exactly `2⁻¹⁰`,
   half a unit of `2⁻⁹`) and 1648 are unambiguous.
 * **Strictly per-cell.** One group at `k = -128` with 255 benign groups leaves **0 of 4080** benign
-  cells changed. Unlike the vendor MXFP4 fused op (§4.2 of the conformance probe), one bad scale
+  cells changed. Unlike the vendor MXFP4 fused op ({numref}`sec-the-cost-currency-is-the-bundle-not-the-instruction` of the conformance probe), one bad scale
   **cannot** poison a whole tensor here: `0 × inf` needs a non-finite operand and the floor emits a
   finite byte. **Silent**, though — the output is a plausible number, and the shipped gate passes.
 * **The device disagrees with the kernel too.** `cast_to_fp8_v2` on the HPU maps `2⁻¹⁰ → 0x00`,
@@ -1436,7 +1461,7 @@ five.** This section named the five *copies* — the four sibling kernel arms (`
 docstring (`src/gates/step12_routed_spec_arm_gate.py`). Two more were fixed as well: the **shipped
 kernel header** itself, and a **seventh** the reviewer had not listed — `deepseek_v4.py`'s own
 `_dequant_v4_fp4` docstring, found by grepping the phrase once the first six were fixed.
-(`Archive/by-date/2026-10-12/fp4-op-contract/REPORT.md` §4.6.)
+(`Archive/by-date/2026-10-12/fp4-op-contract/REPORT.md` {numref}`sec-what-this-chapter-leaves-unknown-2`.)
 
 **Reachability, measured.** The scales the fp4 kernel is actually fed are
 `layers.*.ffn.experts.*.w{1,2,3}.scale`: 33,792 tensors, **byte [118, 126] → k ∈ [−9, −1]** (the
@@ -1556,7 +1581,7 @@ right and we are wrong.** **MEASURED**
   logits are ~43 layers from one bad byte; and **never substitute a finite value** — that converts a
   detectable data error into a wrong number.
 - **The dtype can be used after all — for the *conversion*.** `is_supported_type` rejects `e8m0`
-  *and* `e4m3fnuz` (§3.4.1), but that is a constraint on **allocating an HPU tensor**, not on
+  *and* `e4m3fnuz` ({numref}`sec-what-the-device-s-fp8-actually-is-settled`), but that is a constraint on **allocating an HPU tensor**, not on
   converting one: `bytes.view(torch.float8_e8m0fnu).float()` works and gives NaN for 255. So the fix
   prefers the dtype (it cannot drift) with a guarded arithmetic fallback.
 - **Cost: one `max()` reduction (0.32 ms per 15.7 M bytes), on the `uint8` path only.**
@@ -1587,7 +1612,7 @@ right and we are wrong.** **MEASURED**
 
 > **Why we are hand-rolling this at all — and why that makes it worth getting right.** The hand decode
 > is **forced, not a shortcut**: two fp8-family dtypes are unusable on this stack. `float8_e4m3fnuz`
-> is rejected outright by `is_supported_type` (§3.4.1), and the `e8m0` dtype is likewise not usable
+> is rejected outright by `is_supported_type` ({numref}`sec-what-the-device-s-fp8-actually-is-settled`), and the `e8m0` dtype is likewise not usable
 > through this path. When the platform gives you no supported dtype for a format you must read, **you
 > own the decode's correctness** — and this is the second defect found in a hand-rolled decode in this
 > section.
@@ -1604,7 +1629,7 @@ with **12.3 GB free** ⇒ **HBM-blocked**. **NOTE-CLAIM [DSv4F]**
 
 **Read only the routed experts.** Reading the 6 routed experts of 64 local is **10.7×** less traffic
 than reading **all 64 local** experts (**36.8 GB/step ÷ 3.449 GB/step**; `64 / 6 = 10.7`), and against
-**§3.4.6's 44.64 GB** materialised path the fused read of the 6 routed experts is **12.9×** less while
+**{numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s 44.64 GB** materialised path the fused read of the 6 routed experts is **12.9×** less while
 the fused read of **all 64 local** experts collapses to **1.21×** (`44.64 / 36.8 = 1.21`). **I** —
 *this is the single check that decides whether a fused-expert optimisation is worth anything.*
 
@@ -1612,12 +1637,13 @@ the fused read of **all 64 local** experts collapses to **1.21×** (`44.64 / 36.
 > gives a 12.9× traffic win"*, and that ratio does not reproduce for the comparison its wording states;
 > the original is kept here as the record.** Reading 6 of 64 local against all 64 local is
 > **36.8 ÷ 3.449 = 10.67×** (and `64 / 6 = 10.67`). The `12.9×` is real but belongs to a *different*
-> pair: the routed-only read (**3.45 GB**) against §3.4.6's **44.64 GB** materialised BEFORE total
+> pair: the routed-only read (**3.45 GB**) against {numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s **44.64 GB** materialised BEFORE total
 > (`44.64 / 3.45 = 12.94×`) — which is also the baseline of the `1.21×` beside it
 > (`44.64 / 36.8 = 1.21×`). **Both comparisons are now stated, and the conclusion is unchanged: read
 > only the routed experts.**
 
-### 3.4.6 The materialised-traffic model — and why you must not trust its biggest number
+(sec-the-materialised-traffic-model-and-why-you-must-not-trust-it)=
+### The materialised-traffic model — and why you must not trust its biggest number
 
 A shape × call-count model of the routed-expert path. **MEASURED-as-model [DSv4F]**
 
@@ -1649,12 +1675,13 @@ Amplification **13.74×** against the 3.25 GB the path itself reads.
 
 ---
 
-### 3.4.7 The vendor MXFP4 fused op — is it a drop-in for a new model?
+(sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model)=
+### The vendor MXFP4 fused op — is it a drop-in for a new model?
 
 **The op.** `torch.ops.hpu.mixture_of_experts.mxfp4_fused_weights` is a vendor fused MoE for packed
 MXFP4 weights: it takes packed `uint8` weights plus `uint8` E8M0 scales and does the dequantisation,
 the two expert GEMMs, the activation and the routing **inside one op** — i.e. it is the fused
-alternative to the six materialising stages of §3.3. Our tree wraps it at
+alternative to the six materialising stages of {numref}`sec-the-moe-path-is-six-materialising-stages-not-four`. Our tree wraps it at
 `src/vllm-gaudi/vllm_gaudi/extension/ops.py` (`VllmMixtureOfExpertsOpMXFP4`, which passes
 `permuted_weights=True` hardcoded and selects the `bias_*` variant purely on `has_bias`). **source read** — the artifact is named and quotable, but nothing was executed.
 
@@ -1704,7 +1731,7 @@ call reads `F = 128` independent `(nibble, scale-byte)` pairs; the full 16 × 25
 |---|---|---|
 | 1 | **activation** | **plain SILU, NO clamp** — `h = silu(gate) · up`. `gate = 40, up = 40` → the device returns **1600.0** (a clamp at 10 would give 99.9955; at 7.0, 48.9554). Fitted over 8192 cells: no-clamp `rel = 6.30e-04` (96.24 % within 1 bf16 ulp), against **15.0** for clamp-±10 and **31.7** for clamp-±7.0; on the **1505** cells where the hypotheses differ by more than 2 ulp the device is no-clamp on **100.00 %** and clamp-±10 on **0.00 %**. ⇒ **not a drop-in for a model that clamps.** **The kernel's SILU is not bit-identical to a torch `silu`** — 96.24 % of cells within 1 bf16 ulp, 99.93 % within 2, max **2.13 ulp** — which is why the fit above has a residual at all rather than being exact. **MEASURED** |
 | 2 | **`limit` parameter** | **INERT on all three activation modes.** All three activation strings are honoured and none clamps — `relu(40) = 40` on the device, not 7. The clamped path is not merely unselected, it is **unreachable through this op**: `gpt_swiglu` is hardcoded `false` (`hpu_ops/backend/mixture_of_experts_gen.cpp:1441`), so the `1.702 / 7.0` pair that the same file writes into the params is never consumed. **MEASURED** (the inertness); **source read** (the unreachability) |
-| 3 | **gate/up layout, non-bias path** | **HALVES, not interleaved** — `w12 = cat(w1, w2, dim=0)`. `halves` fits at `rel = 6.3e-04`; `interleaved` at **`rel = 1.0000`**, i.e. *completely* wrong, so the two are not confusable. ⇒ **a silent gate/up-swap trap.** **Scope: this is the NON-BIAS op only.** The bridge's *bias* / GPT-SwiGLU path is a **different op and a different code path** (`gpt_swiglu = true`, `mixture_of_experts_gen.cpp:1553`, against `false` at `:1441`), and its layout is **UNKNOWN** (§3.9 item 17). Do not read the two as a disagreement — see the note under this table. **MEASURED** |
+| 3 | **gate/up layout, non-bias path** | **HALVES, not interleaved** — `w12 = cat(w1, w2, dim=0)`. `halves` fits at `rel = 6.3e-04`; `interleaved` at **`rel = 1.0000`**, i.e. *completely* wrong, so the two are not confusable. ⇒ **a silent gate/up-swap trap.** **Scope: this is the NON-BIAS op only.** The bridge's *bias* / GPT-SwiGLU path is a **different op and a different code path** (`gpt_swiglu = true`, `mixture_of_experts_gen.cpp:1553`, against `false` at `:1441`), and its layout is **UNKNOWN** ({numref}`sec-the-unknown-register` item 17). Do not read the two as a disagreement — see the note under this table. **MEASURED** |
 | 4 | **e8m0 decode, bytes 0..254** | **PASS** — **4052 / 4068** finite cells are bit-identical to the correctly-rounded IEEE bf16 of the exact OCP MX value `fp4 × 2^(b−127)`. The 16 that differ are all **flush-to-zero** (see below), and the 28 non-finite cells are *exactly* `{true product exceeds bf16 max} ∪ {byte 255}` — verified by **set equality**. **MEASURED** |
 | 5 | **fp4 exponent fold at the top of the range** | **PASS — the op does NOT have our defect.** There is no reserved bin and **no sign clobber**: the overflow is IEEE-correct with the **sign preserved** (code 7, byte 253 → `+inf`; code 15, byte 253 → `−inf`). This is the axis the port actually cared about, and it is the one place the vendor op is **better** than ours. ⇒ **a port does not inherit the `t = exp + k` bug class from this op** — but it must not *assume* our saturating semantics either. **MEASURED** |
 | 6 | **block / group size** | **`block_size` is INERT — every value behaves as 32.** `8 / 16 / 64 / 128 / 0` all produce the `block_size = 32` answer, and a scale tensor shaped for anything other than `ceil(cols/32)` columns is a hard **graph-compile failure** (`synStatus 26`). **MEASURED** (the failure); **INFERRED** (the shape attribution — see the `synStatus 26` caveat below) — and it **contradicts the kernel source's own comment** (trap 2). |
@@ -1718,7 +1745,7 @@ GPT-SwiGLU path** (`gpt_swiglu = true`, `hpu_ops/backend/mixture_of_experts_gen.
 **different op and a different code path** from the one measured here (`mxfp4_fused_weights`,
 `gpt_swiglu = false`, `:1441`). So the `halves` result above is **not contradicted** by it, and the two
 must not be presented as a disagreement. What the *bias* path's split actually is remains **UNKNOWN**
-(§3.9 item 17) — it is the arm that wedges the card. *(The one genuine disagreement in the vendor
+({numref}`sec-the-unknown-register` item 17) — it is the arm that wedges the card. *(The one genuine disagreement in the vendor
 artifacts is doc-against-doc and about that path: a bridge test docstring
 (`tests/pytest_working/any_mode/test_hpu_mixture_of_experts_mxfp4.py:745`, in the same archived bridge
 tree as the `gen.cpp` comment above) says "interleaved", while **vllm-gaudi**'s own `swiglu_oai`
@@ -1731,7 +1758,7 @@ measurement, we have not resolved it, and we do not claim to.)*
 > does **not** reset it. `torch._dynamo.config.recompile_limit = 512` fixed it. **MEASURED**
 
 **`synStatus 26` / "Current graph is nullptr" is NOT diagnostic either** — it is the sibling of the
-`synStatus=8` caveat in §3.7.3, and it needs the same warning. Three places in this subsection lean
+`synStatus=8` caveat in {numref}`sec-pinning-a-process`, and it needs the same warning. Three places in this subsection lean
 on it as a *cause*: the `block_size`-shape failure and the dtype rejection in the table above (rows 6
 and 7), and the three `block_size` / scale-column arms in trap 2. It records **that a graph compile
 failed, and nothing more**. A device experiment on this box (one process per arm) shows what it
@@ -1743,7 +1770,7 @@ failure found **zero** occurrences of the absent name). A concrete instance of t
 measured: a **late `GC_KERNEL_PATH` write** reports `applied` and then dies `synStatus 26` at the
 first fp4 compile, because the library was never swapped at all — the requested name *is not* in the
 active table, and the table is the wrong one (the ordering bug behind that instance is itself now
-fixed — §3.4.8). The identical string is produced by a missing GUID with a **single** extension
+fixed — {numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`). The identical string is produced by a missing GUID with a **single** extension
 loaded, and is **absent** when two extensions are loaded and every GUID is present — so it is not
 evidence about extension count either, contrary to a rule we had recorded in three places in the
 source project. Never read it as "the shape was wrong", "the dtype was wrong" or "the library was
@@ -1800,7 +1827,7 @@ the top-level re-print (`[SYN_API][critical] exception thrown in function: synGr
 Invalid Node Params! Node name: n_aa`) while its `graph_compiler.log` is **0 bytes** — the
 node-naming lines are `GC` / `HABANA_NODE` / `ROI_SPLITTER` / `PASS_MANAGER` category `LOG_ERR`s and
 are silent until `LOG_LEVEL_ALL`/`LOG_LEVEL_GC` is set. **A zero count here is a claim about the
-instrument** (§3.10 item 23).
+instrument** ({numref}`sec-the-porting-checklist` item 23).
 
 **What `n_aa` is — and why it never resolves in a dump.** It is **not** an op name. It matches the
 **eager** graph's own name generator (source read, `synapse/src/eager/lib/eager_graph.h`,
@@ -1835,7 +1862,7 @@ no symbol in the shipped binary to confirm it against. *(A vendor-source enumera
 during this work**, so that is "could not consult", not "no evidence".)*
 
 **And do not over-generalise this caveat.** The dump-directory `synStatus 26` failures elsewhere in
-this manual — Chapter 2 §2.10 trap 1 and Chapter 1 §1.11 — are **not** in this class: they rest on
+this manual — {numref}`sec-the-instrument-dumppostgraphs` trap 1 and {numref}`sec-where-to-look-things-up-yourself` — are **not** in this class: they rest on
 their own controlled A/B evidence and carry **distinct corroborating symptoms** of their own
 (`rename failed after 3 retries … errno: 2`, i.e. positive evidence about a missing path, alongside
 `size mismatch after 3 retries … expected 29855 got 0`), so they **stay MEASURED**. This caveat is
@@ -1852,7 +1879,7 @@ channels × 8 tokens) return NaN**. The down-projection GEMM computes `0 × inf 
 **no per-channel containment**. **MEASURED**
 
 **The op has no guard on the scale.** Contrast our own path, where the analogous failure is
-*bounded*: the stack refuses `0xFF` at load and asserts a bound on the max scale (§3.4.5), and the
+*bounded*: the stack refuses `0xFF` at load and asserts a bound on the max scale ({numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`), and the
 kernel saturates to the fp8 ceiling. On the vendor op a bad checkpoint scale is **global** — the
 whole layer output becomes NaN, not one weight. **MEASURED** (the whole-layer NaN) / **INFERRED**
 (the absence of a guard — an absence claim, supported by the byte-255 row below)
@@ -1905,7 +1932,7 @@ enforced — by a compile-time failure, not by a runtime check. The vendor's own
 `fp4_dequant` uses the same 32-wide group. **A port that "sets `block_size` to match the checkpoint"
 silently gets group-32 semantics.**
 
-**This is the §3.4.5 lesson in the vendor's tree rather than ours: a source comment is a claim, not a
+**This is the {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` lesson in the vendor's tree rather than ours: a source comment is a claim, not a
 measurement.** It is stated plainly here because a porter will find the comment and not the
 measurement.
 
@@ -1984,18 +2011,19 @@ like-for-like chain benchmark is not yet built.**
 
 | # | UNKNOWN | why it is open |
 |---|---|---|
-| 1 | the on-device semantics of the **GPT-SwiGLU clamped path** (`limit`, `alpha`, the gate/up split) — **a different op** (`bias_mxfp4_fused_weights`, `gpt_swiglu = true`) from the one measured above | the op that reaches it **wedged the compute queue** with a 30 s timeout on its first execution and was not retried. Its split is **UNKNOWN**: a bridge test docstring (`tests/pytest_working/any_mode/test_hpu_mixture_of_experts_mxfp4.py:745`) says *interleaved*, while vllm-gaudi's own `swiglu_oai` reference (`vllm_gaudi/models/minimax_m3_sparse.py`) says split/first-half — a doc-against-doc disagreement we have not resolved, and **not** evidence about the non-bias path's measured `halves`. The clamped formula we have is framework source, **not** a device measurement. (§3.9 item 17.) |
-| 2 | whether the byte-255 scale is `inf` or `NaN` | the op cannot distinguish them (`0 × either = NaN`). (§3.9 item 18a.) |
-| 3 | the mechanism of the flush-to-zero | measured behaviour, unmeasured cause. (§3.9 item 18b.) |
-| 4 | **multi-expert correctness** | the probe used one expert; a `topk` routing table is a different contract, and a naive all-zeros table gave garbage. (§3.9 item 19.) |
-| 5 | like-for-like cost of the vendor op vs a dequant + fp8-GEMM chain | not built (above). (§3.9 item 20.) |
-| 6 | cost at the real production shape and real expert count | the microbenchmark shape is synthetic. (§3.9 item 20.) |
+| 1 | the on-device semantics of the **GPT-SwiGLU clamped path** (`limit`, `alpha`, the gate/up split) — **a different op** (`bias_mxfp4_fused_weights`, `gpt_swiglu = true`) from the one measured above | the op that reaches it **wedged the compute queue** with a 30 s timeout on its first execution and was not retried. Its split is **UNKNOWN**: a bridge test docstring (`tests/pytest_working/any_mode/test_hpu_mixture_of_experts_mxfp4.py:745`) says *interleaved*, while vllm-gaudi's own `swiglu_oai` reference (`vllm_gaudi/models/minimax_m3_sparse.py`) says split/first-half — a doc-against-doc disagreement we have not resolved, and **not** evidence about the non-bias path's measured `halves`. The clamped formula we have is framework source, **not** a device measurement. ({numref}`sec-the-unknown-register` item 17.) |
+| 2 | whether the byte-255 scale is `inf` or `NaN` | the op cannot distinguish them (`0 × either = NaN`). ({numref}`sec-the-unknown-register` item 18a.) |
+| 3 | the mechanism of the flush-to-zero | measured behaviour, unmeasured cause. ({numref}`sec-the-unknown-register` item 18b.) |
+| 4 | **multi-expert correctness** | the probe used one expert; a `topk` routing table is a different contract, and a naive all-zeros table gave garbage. ({numref}`sec-the-unknown-register` item 19.) |
+| 5 | like-for-like cost of the vendor op vs a dequant + fp8-GEMM chain | not built (above). ({numref}`sec-the-unknown-register` item 20.) |
+| 6 | cost at the real production shape and real expert count | the microbenchmark shape is synthetic. ({numref}`sec-the-unknown-register` item 20.) |
 
 ---
 
-### 3.4.8 Promoting a custom kernel variant: the library is the interface
+(sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa)=
+### Promoting a custom kernel variant: the library is the interface
 
-*(Added 2026-10-13. This is the fp4 decode's variant-selection question — the fix §3.4.5 specifies for
+*(Added 2026-10-13. This is the fp4 decode's variant-selection question — the fix {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` specifies for
 the subnormal floor lives in one of the variants — and it **corrects a reading of our own**: the
 wiring's blocker had been recorded as a missing GUID. It is not — the blocker was the late write, and
 that is fixed below.)*
@@ -2049,7 +2077,7 @@ source read.**
 >
 > **Narrowed — the ordering is now measured in a real serving process.** In the `vllm serve` launch
 > item 26 records, the hook fired pre-device in **all six** processes, before any HPU op — but still
-> **without an end-to-end engine decode**: that run died at boot (§3.10 item 26;
+> **without an end-to-end engine decode**: that run died at boot ({numref}`sec-the-porting-checklist` item 26;
 > `Archive/by-date/2026-10-13/vllm-serve-smoke/REPORT.md` §2). **SUPERSEDED 2026-10-14 — a retry of the
 > same launch completed the end-to-end engine decode.** *The clause above is retained as the record of
 > what was true before the retry ran.* On the retry the server **booted**, ran all **90 prompt + 9
@@ -2057,7 +2085,7 @@ source read.**
 > **MEASURED** in the **`VLLM_T_COMPILE_DYNAMIC_SHAPES=0`** configuration: the measured offline
 > configuration, and a **configuration choice, not a fix**, so what is established is that a decode
 > completes **in that configuration**, not that the product defaults work. The retry's other serving
-> facts, and the serving path's own non-reproducibility, are §3.10 items 26 and 27
+> facts, and the serving path's own non-reproducibility, are {numref}`sec-the-porting-checklist` items 26 and 27
 > (`Archive/by-date/2026-10-13/vllm-serve-smoke-retry/REPORT.md` §1–§4).
 
 > **The correction, stated plainly.** **The blocker was the late write, not the GUID gap — and the late
@@ -2080,7 +2108,7 @@ first compile. The promoted library is a **superset** of the shipped one, so it 
 | `libfp4_dequant_lut_kernels.so` (promoted) | `abf368253d1433c3a79134863850d901` | 87,704 B | **3** — the two above + `fp4_dequant_lutptr_rc_gaudi2` |
 
 plus a **new op registered in the EXISTING `custom_op` namespace** (`custom_op::fp4_dequant_lut`) —
-which is also exactly what §2.4's engineering recipe requires, and for a measured reason: the backend
+which is also exactly what {numref}`sec-recipe-boundaries-are-placement-not-op-identity`'s engineering recipe requires, and for a measured reason: the backend
 short-circuits on `node.target.namespace == "custom_op"` and clusters the node regardless of what the
 shared-layer validator would say, so a defensive new namespace would **cost the co-scheduling**.
 
@@ -2134,7 +2162,7 @@ They differ on exactly **2 of 240** cells, both at `k = −9` (nibbles `0x1`/`0x
 bytes** — both md5 `c713d706…`, because the guard branch fires only at `t ≥ 15`, outside the table's
 `k ∈ [−9, 5]` domain — so the selector's guard half cannot hurt you. The
 **`954 of 65,536` difference between the arms is measured against the shipped kernel, and it is a
-correctness improvement, not a regression** — it is the floor fix §3.4.5 specifies, and it moves the
+correctness improvement, not a regression** — it is the floor fix {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` specifies, and it moves the
 decode *toward* the correctly-rounded reference. **MEASURED** for the tables and the 2 cells;
 **source read** for the header.
 
@@ -2230,10 +2258,10 @@ ops on the 26 experts' real `w1` (**218,103,808** bytes): `guarded` **0 differ**
 `noguard_floor` **1084 differ** — exactly the **1084** engaging tie weights in those experts' **842**
 byte-118 groups. **MEASURED.**
 
-**The divergence is confined to the `k = −9` floor fix — and it is the fix §3.4.5 asks for.** The two
+**The divergence is confined to the `k = −9` floor fix — and it is the fix {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` asks for.** The two
 tables differ on **2 of 240** cells, both at `k = −9`, nibble codes `0x1` and `0x9` (the `t = −3`
 tie): the `guarded` table emits `0x01`/`0x81` (the shipped ±2⁻⁹) where `noguard_floor` emits
-`0x00`/`0x80` (±0). That is precisely the **subnormal-floor correction** §3.4.5 specifies as *not
+`0x00`/`0x80` (±0). That is precisely the **subnormal-floor correction** {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` specifies as *not
 fixed*, and **the variant this checkpoint's scale bounds select is `noguard_floor`**. **MEASURED.**
 *Consequence for anyone promoting a LUT: **a promoted LUT needs a table per variant.** The 240-cell
 table **is** the variant's specification, so two variants cannot share one table — and the table is a
@@ -2246,7 +2274,7 @@ box's measured **2.431 TB/s** peak (`n = 60`, `warm = 5`, 3/3 reps identical to 
 arms interleaved, and the three control arms reproducing the archived module-0 numbers to 0.13 %).
 The flag moves the **bundle** count (**38.25 → 20.75** per iteration) and leaves the **vector-op**
 count (**14.2 → 14.5**) and the instruction count (**24.75 → 25.75** non-NOP) where they were —
-**scheduling headroom, not arithmetic headroom** (§4.2.7's lever, applied to the LUT arm). **MEASURED.**
+**scheduling headroom, not arithmetic headroom** ({numref}`sec-headroom-and-the-4-that-was-never-there`'s lever, applied to the LUT arm). **MEASURED.**
 **The 3.853× is KERNEL-LOCAL — one kernel body at one shape `[4096,2048]` — and it is NOT a
 model-level speedup.** The whole-model counterpart is measured below and is **1.1337× on the decode
 step** and **1.358× on the prefill step**; the dequant is a small share of a 43-layer step, so the
@@ -2259,7 +2287,7 @@ the 3.853× must never be read as "the model got 3.853× faster".
 > measured on the timed listing only, and identical counts imply identical length) — because the
 > 240-byte table is a **runtime op input** and cannot change the schedule. Read what "bit-exact" means
 > here: the `guarded` arm is bit-exact **to the shipped kernel — which is the arm that reproduces the
-> `k = −9` tie defect** (§3.4.8); the correctly-rounded arm is **`noguard_floor`**, and that is the one
+> `k = −9` tie defect** ({numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`); the correctly-rounded arm is **`noguard_floor`**, and that is the one
 > the engine installs. **What remains untimed *at the kernel level* is the `noguard_floor` table
 > itself** — a **0.02 s** swap on the same compiled graph, not a safety margin; end to end it **is**
 > timed below (`noguard_floor` 0.0817 s vs `shipped` 0.0927 s). On the **timed** distribution every
@@ -2267,9 +2295,9 @@ the 3.853× must never be read as "the model got 3.853× faster".
 > by **384 of 8,192** cells — the pre-existing pre-guard difference, **not** a `vliw-td` effect (the
 > diff counts are identical for both schedules).
 
-**Whole-model decode at TP=4 — the run that closes §3.9 item 21, and it is bit-exact.** *Five arms,
+**Whole-model decode at TP=4 — the run that closes {numref}`sec-the-unknown-register` item 21, and it is bit-exact.** *Five arms,
 one engine process each, **four modules held simultaneously** (`HABANA_VISIBLE_MODULES = 0,3,6,7` —
-**not** one of the vendor's recommended 4-Gaudi combinations; §3.7.2), the
+**not** one of the vendor's recommended 4-Gaudi combinations; {numref}`sec-setting-habanavisibledevices-inside-a-container-that-already`), the
 W0-anchor config (TP=4, EP, `max_model_len` 2048, fp8 quant, bf16 KV), a **cold per-arm recipe cache**,
 and `hl-smi` confirmed at the **768 MiB baseline with no compute processes** immediately before every
 launch.* One fixed prompt of 35 real tokens padded to the model runner's `('prompt', 1, 128, 0)`
@@ -2314,7 +2342,7 @@ LUT arm** (one per worker) with that arm's expected md5; the graph compiler's ow
 `InstantiateTpcKernel OURS` fired **0×** (the shipped `fp4_dequant_fwd_gaudi2` was not instantiated in
 the LUT arms, which is what the LUT branch replacing it predicts). *Both counters come from the
 `[fp4_wrapper]` diagnostic, which is emitted **only** under `FP4_WRAPPER_DEBUG=1` — so a zero from an
-arm that did not set it is a claim about the instrument, not about the kernel (§3.10 item 23).* The
+arm that did not set it is a claim about the instrument, not about the kernel ({numref}`sec-the-porting-checklist` item 23).* The
 `zeros` falsifier moves **22/24 tokens and 740/740 cells**, which is what makes "selected" mean "and
 doing something". **MEASURED.**
 
@@ -2350,11 +2378,11 @@ end-to-end numbers), §4 (routing and influence), §5 (the selection/activity co
 `tieprobe.json`, `tie_experts.json`, `routing.json` in the same bundle.***
 
 *The two code fixes and the restore-path finding:
-`Archive/by-date/2026-10-13/fp4-code-fixes/REPORT.md` — §1.1 the late-write reproduction on the
-unmodified tree, §1.2 the restructure onto the `vllm.general_plugins` hook, §1.3 the acceptance run
-(the loaded path read from `/proc/self/maps`, both ops executing), §1.4 the pre-fix-vs-fixed
-blind-spot pair, §1.5 the ordering guard, §2.1–§2.4 the `guard_floor` mapping and the structural
-answer, §2.5 the restore-path finding. Logs: `accept_before_fix.txt`, `accept_after_fix.txt`,
+`Archive/by-date/2026-10-13/fp4-code-fixes/REPORT.md` — {numref}`sec-the-three-engines` the late-write reproduction on the
+unmodified tree, {numref}`sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes` the restructure onto the `vllm.general_plugins` hook, {numref}`sec-the-op-engine-map` the acceptance run
+(the loaded path read from `/proc/self/maps`, both ops executing), {numref}`sec-the-compilation-model-static-shapes-specialized-integers` the pre-fix-vs-fixed
+blind-spot pair, {numref}`sec-memory` the ordering guard, {numref}`sec-the-objects-and-the-one-word-that-matters`–{numref}`sec-recipe-boundaries-are-placement-not-op-identity` the `guard_floor` mapping and the structural
+answer, {numref}`sec-region-strategy-breaks-coalescing-and-the-specialization-cou` the restore-path finding. Logs: `accept_before_fix.txt`, `accept_after_fix.txt`,
 `blindspot_before_after.txt`, `late_promotion.txt`, `variant_mapping_before.txt`,
 `variant_mapping_after.txt`, `lut_tables_after.txt`, `gate_variant_selection_after.txt`, with
 `MANIFEST.md5` over the bundle's 44 files and the pre-fix module copies in its `backup/`. Every
@@ -2362,30 +2390,32 @@ pre-fix line number in that report is the archive's own record; the manual cites
 
 ---
 
-## 3.5 Specialization and graph count — what it means for a deep model
+(sec-specialization-and-graph-count-what-it-means-for-a-deep-mode)=
+## Specialization and graph count — what it means for a deep model
 
 **This section is deliberately short, and it is not where the mechanism lives.**
 
 - The **mechanism** — no dynamic shapes, integer specialization, and the graph-count arithmetic — is a
-  **basics** fact that bites someone optimising a 20-line region. It is in **Chapter 1 §1.4**
-  (§1.4.1–§1.4.2 for the two rules, §1.4.3 for the count, §1.4.4 for where it bites).
+  **basics** fact that bites someone optimising a 20-line region. It is in **{numref}`sec-the-compilation-model-static-shapes-specialized-integers`**
+  ({numref}`sec-there-are-no-dynamic-shapes`–{numref}`sec-integers-are-specialized-exactly-like-shapes` for the two rules, {numref}`sec-the-graph-count-multiplies-layer-constant-shape` for the count, {numref}`sec-where-this-bites-in-practice` for where it bites).
 - The **region strategy** — graph breaks cost twice, prefer fewer and larger regions, and the
   coalescing trap (coalescing does *not* reduce the count if the region still guards on the same
-  parameters) — is in **Chapter 2 §2.4** and **Chapter 1 §1.4.3**.
+  parameters) — is in **{numref}`sec-recipe-boundaries-are-placement-not-op-identity`** and **{numref}`sec-the-graph-count-multiplies-layer-constant-shape`**.
 
 Those two are cross-referenced here rather than restated. What is **porting-specific** is the
 *consequence of that arithmetic for a model with many layers*, and that is all this section covers.
 
-### 3.5.1 Why a deep model lands at O(n_layers) compiled programs
+(sec-why-a-deep-model-lands-at-o-nlayers-compiled-programs)=
+### Why a deep model lands at O(n_layers) compiled programs
 
-*(Mechanism: **Chapter 1 §1.4.1–§1.4.2**. The graph-count arithmetic: **Chapter 1 §1.4.3**. Region
-strategy and the coalescing trap: **Chapter 2 §2.4** and **Chapter 1 §1.4.3**.)*
+*(Mechanism: **{numref}`sec-there-are-no-dynamic-shapes`–{numref}`sec-integers-are-specialized-exactly-like-shapes`**. The graph-count arithmetic: **{numref}`sec-the-graph-count-multiplies-layer-constant-shape`**. Region
+strategy and the coalescing trap: **{numref}`sec-recipe-boundaries-are-placement-not-op-identity`** and **{numref}`sec-the-graph-count-multiplies-layer-constant-shape`**.)*
 
 - **Regional compilation compiles each decoder layer as its own compiled function.** So the number of
   compiled programs is **not** "one per region kind" — it is **per layer**.
 - **Per-layer constants are computed *inside* the graph.** A layer index, a per-layer byte offset, a
   per-layer buffer slice: any of these is an integer in traced code, and therefore a specialization
-  key (Chapter 1 §1.4.2).
+  key ({numref}`sec-integers-are-specialized-exactly-like-shapes`).
 - **⇒ The compiled-program count is `O(n_layers × region-kinds × buckets)`**, not
   `O(region-kinds × buckets)`. For a 43-layer model that is a factor of **43** on the layer axis alone,
   before any region-kind or bucket multiplier.
@@ -2393,9 +2423,10 @@ strategy and the coalescing trap: **Chapter 2 §2.4** and **Chapter 1 §1.4.3**.
 **This is structural, not a bug.** It follows directly from the compiler's static-shape model applied
 to a model that genuinely has 43 *distinct* layers. **Do not treat a high count as a defect to
 chase** — treat it as the price of the design, and decide deliberately whether any part of it is worth
-removing (Chapter 2 carries the tradeoff, and it is not one-sided).
+removing ({doc}`02-regions` carries the tradeoff, and it is not one-sided).
 
-### 3.5.2 The worked example — and a warning about its numbers [DSv4F]
+(sec-the-worked-example-and-a-warning-about-its-numbers-dsv4f)=
+### The worked example — and a warning about its numbers [DSv4F]
 
 **An illustration of the arithmetic above, not a law.** A 43-layer model on our port has been reported
 at **~194 distinct compiled recipes per decode step, of which 160 were used by exactly one layer** —
@@ -2416,8 +2447,8 @@ rather than with the number of region kinds.
 > - **A later archived census** (`Archive/by-date/2026-10-11/node_law/out/*.json`) counts **83–130
 >   distinct recipes per 4-step trace** across that archive's runs — again well below 194.
 > - **The units are also not the same object.** "Recipe", "compile id" and "recipe handle" are three
->   different things and are counted on different clips (see **Chapter 2 §2.1** for the four nouns,
->   and **Chapter 2 §2.5.4** for how the three counts differ). A count quoted without its unit and
+>   different things and are counted on different clips (see **{numref}`sec-the-objects-and-the-one-word-that-matters`** for the four nouns,
+>   and **{numref}`sec-one-worked-example-and-the-shape-of-the-number`** for how the three counts differ). A count quoted without its unit and
 >   its clip is not a count.
 
 **What survives, and what is the point of the example:** the *scaling* — the count is per-layer, and
@@ -2425,7 +2456,8 @@ most instances serve exactly one layer. That is what a port of a deep model must
 exact number is code-state-, unit- and clip-dependent, so measure your own** rather than importing
 ours.
 
-### 3.5.3 The practical consequences for a port of a deep model
+(sec-the-practical-consequences-for-a-port-of-a-deep-model)=
+### The practical consequences for a port of a deep model
 
 - **Budget device memory for the compiled programs, not only for weights and KV.** Each compiled
   program holds its own graph buffers. On our port the retained post-warmup footprint was **~11 GiB**
@@ -2437,20 +2469,22 @@ ours.
   limit that is exceeded causes recompile thrash.
 - **Watch for compilation during steady state.** If the count grows while the workload runs, then some
   shape or some integer is **not covered by warmup** — and **any timing measured over that window is
-  invalid.** This is a hard gate in the porting checklist (§3.10), and
+  invalid.** This is a hard gate in the porting checklist ({numref}`sec-the-porting-checklist`), and
   [`examples/03-porting/specialization_probe.py`](examples/03-porting/specialization_probe.py)
   measures it at both compile levels.
 - **The per-layer structure is where the count comes from, so that is where to look** if you want to
-  reduce it — and Chapter 2 explains why reducing it is not automatically a win.
+  reduce it — and {doc}`02-regions` explains why reducing it is not automatically a win.
 - **A deep model is not a special case of a shallow one.** A 2-layer test model will not show this
   behaviour at all. If you prototype on a truncated model, you will not see the specialization
   pressure your real port will have.
 
 ---
 
-## 3.6 What actually bounds a decode step
+(sec-what-actually-bounds-a-decode-step)=
+## What actually bounds a decode step
 
-### 3.6.1 The two-term relation
+(sec-the-two-term-relation)=
+### The two-term relation
 
 > **`wall = 21.724 + 0.996812 · merged`, R² = 0.999931** (n = 12). **MEASURED**
 
@@ -2479,7 +2513,8 @@ op-issue path"* is **refuted** for the current code state — a 25 % kernel-coun
 code state whose device was only ~20 % occupied left the wall **flat** (0.307 → 0.316 s).
 **MEASURED**
 
-### 3.6.2 The caveats — and they are the point of this section
+(sec-the-caveats-and-they-are-the-point-of-this-section)=
+### The caveats — and they are the point of this section
 
 We got this wrong once by quoting the relation without its limits. Do not repeat it.
 
@@ -2506,9 +2541,10 @@ We got this wrong once by quoting the relation without its limits. Do not repeat
 > fit misses an intermediate size by **15 %**. **Read any `a + b·X` here as a description of its run
 > set, not as a law.** Before extrapolating one, check that the corpus varied more than one dimension,
 > or that the dimension you are extrapolating along is the one that was swept. **MEASURED**
-> *(§2.7's 2026-10-12 update; `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` §4.2.)*
+> *({numref}`sec-the-co-residency-effect-the-most-useful-worked-example-in-th`'s 2026-10-12 update; `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` {numref}`sec-the-cost-currency-is-the-bundle-not-the-instruction`.)*
 
-### 3.6.3 What is *not* established about decode
+(sec-what-is-not-established-about-decode)=
+### What is *not* established about decode
 
 - **Whether the engine's cross-engine intersections are REAL concurrency.** A TPC∥DMA intersection
   figure of **12.531 ms/step** has moved three times in one day, each move forced by a measurement. It
@@ -2531,7 +2567,7 @@ We got this wrong once by quoting the relation without its limits. Do not repeat
   > **`O/M` band reconciled 2026-10-12 — the source's band was internally inconsistent.** The band is
   > `O·p/W = 12.531/(27.562/p)` over the **two arms that bracket** the engine's ratio, `p = 2.23–2.28`
   > ⇒ `12.531/12.4 = 1.01` … `12.531/12.1 = 1.04` (exact quotients **1.014–1.037**). The source
-  > report's §4.3 **table** prints this as **1.01–1.03** (a truncation of 1.037); its **answer box**
+  > report's {numref}`sec-vector-registers-and-dtype-rules` **table** prints this as **1.01–1.03** (a truncation of 1.037); its **answer box**
   > prints **1.01–1.59**. **1.59 is not a bracket of the engine's operating point:** it is `O/M` at
   > `p = 3.50`, the inflation measured at TPC:DMA ratio **1.96** — the **third**-nearest arm — whereas
   > the engine's ratio 1.578 lies *between* the two nearest arms (1.51 and 1.77). Widening to the
@@ -2569,7 +2605,7 @@ We got this wrong once by quoting the relation without its limits. Do not repeat
   > measurement here. *(Two smaller gaps the sweep leaves: `p` was not measured at a ratio of exactly
   > 1.578 — the nearest arms are 1.51 and 1.77 — and the engine's DMA **byte** counts are not
   > derivable from the archived traces. Source:
-  > `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` §4.1–§4.3.)*
+  > `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` {numref}`sec-three-levels-of-concurrency-each-with-its-own-unit`–{numref}`sec-vector-registers-and-dtype-rules`.)*
 - **The size of the ~21 ms host constant's sync-wait vs host-compute split.** `synchronizeEvent`
   carries a Synapse **stream** id, not an OS tid, so it cannot be intersected with the runner thread.
   **UNKNOWN** — settling it needs a runtime change (a `record_function` around each blocking sync at
@@ -2579,11 +2615,12 @@ We got this wrong once by quoting the relation without its limits. Do not repeat
   (seriality/saturation-collapse) was **retracted**, and the supporting sentence in one note **reads
   inverted against its own conclusion**. Re-derive it on your traces. **MEASURED / OPEN**
 
-### 3.6.4 The device-time decomposition, for orientation [DSv4F]
+(sec-the-device-time-decomposition-for-orientation-dsv4f)=
+### The device-time decomposition, for orientation [DSv4F]
 
 > **⚠ This table is a PRE-OPTIMISATION BASELINE, not a current profile.** It is one decode arm —
 > **`lad_traceW0`, rank 0, 4 decode steps, `merged` = 66.1349 ms/step** — taken at a code state
-> **before** the staging work of §3.6.5 and §3.6.6 landed. Its own step is **66.13 ms** against
+> **before** the staging work of {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate` and {numref}`sec-an-in-place-write-costs-what-the-functionaliser-can-see-a-vi` landed. Its own step is **66.13 ms** against
 > **10.6 ms** at bucket 1 on a later state of a parallel port of the same model, so it describes
 > what was left to fix, not where a tuned step spends its time. **Re-take it before you steer by
 > it.** The two families it ranks first by *union* (`DmaMemcpy`, `DmaTranspose`) are also the ones
@@ -2649,7 +2686,7 @@ duration**, not by count alone, and look for a large count of sub-5 µs TPC node
 > (head/embed/sampler) = **66.135** against `merged` = **66.1399**, a **0.007 %** difference.
 > **MEASURED.**
 >
-> So the arithmetic that is *illegal* is summing **event** durations (§2.9 rule 1) — not summing
+> So the arithmetic that is *illegal* is summing **event** durations ({numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 1) — not summing
 > recipe unions, which is the correct model and is what makes this section's tables additive. Two
 > consequences worth carrying:
 >
@@ -2698,9 +2735,10 @@ duration**, not by count alone, and look for a large count of sub-5 µs TPC node
 > **MEASURED** *(all rows and both controls re-derived for this table from the archived scripts:
 > `Archive/by-date/2026-10-12/span-ranking/` — `REPORT.md` §3's event-subset table, `sr8_spans.py`,
 > `sr11_final.py`, `sr9_ablation.py`; the family unions and `merged` cross-check against the
-> per-family leave-one-out ranking in the same project's `notes/interval-census.md` §5.1.)*
+> per-family leave-one-out ranking in the same project's `notes/interval-census.md` {numref}`sec-the-failure-measured`.)*
 
-### 3.6.5 The largest single node in the decode step is a KV-slab materialisation — BYTE-bound, and its removal by a span rewrite is MEASURED
+(sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate)=
+### The largest single node in the decode step is a KV-slab materialisation — BYTE-bound, and its removal by a span rewrite is MEASURED
 
 *(Added 2026-10-13. A single-node finding from one decode run of the port at **TP=4 across all four
 modules, unpinned**. It is a **compiled-graph** measurement plus trace arithmetic, not a timing run,
@@ -2731,7 +2769,7 @@ conditionality — the verdict box here, the gate itself at the end of this sect
 > pass disappears — not what the replacement costs.** The treatment op is a **skeleton** at this
 > geometry (the model itself may not be edited), so the rewrite's per-launch intercept — the plan's
 > **N4**, its own named principal risk — is **still unmeasured**, and the floor's launch term still
-> comes from a **harness kernel**, not from model nodes. **N4 remains UNKNOWN** (§3.9 item 22).
+> comes from a **harness kernel**, not from model nodes. **N4 remains UNKNOWN** ({numref}`sec-the-unknown-register` item 22).
 > **(2) It does not repair the denominator below.** The `1.81 TB/s` discussion bounds the **shipped**
 > pass's byte floor; this gate removes the **pass**. Those are different claims, and the gate settles
 > neither the envelope nor the unmeasured regime the stage lives in.
@@ -2786,7 +2824,7 @@ staged destination (dense, MEASURED)   32768 × 2422 × 2 B   =    158,728,192 B
   × 43 launches/step                                        =  6,825,312,256 B  = 6.825 GB/step (one way)
   round trip (strided read + dense write)                   =  13.65 GB/step
 byte floor  13.65 GB / 1.81 TB/s  (ASSUMED: midpoint of a RETRACTED range)  =  7.542 ms/step
-  the same floor at the four MEASURED DMA points, 16 / 64 / 256 / 1024 MB (§1.6):
+  the same floor at the four MEASURED DMA points, 16 / 64 / 256 / 1024 MB (see the bandwidth section):
     13.65 GB / 1.7751 / 1.7766 / 2.0213 / 2.0284 TB/s       = 7.6897 / 7.6832 / 6.7531 / 6.7294 ms/step
 measured S4 union (this span's own stage)                   =      7.7751 ms/step
   -> 1.011× / 1.012× / 1.151× / 1.155× those floors        = 98.9 / 98.8 / 86.9 / 86.6 % of envelope
@@ -2800,19 +2838,19 @@ measured S4 union (this span's own stage)                   =      7.7751 ms/ste
 > the measured union scale together — so this section's *verdict* (the pass sits at ~99 % of the
 > envelope, and the lever is **traffic**) stands; only its denominators were **1.49×** too small. The
 > `43`-launch arithmetic is kept above as the record. **Population evidence, the second node's identity,
-> and the reconciled rate: §3.1.4** — the `ATTN_CORE` node is `46_memcpy_124917_internal` in
+> and the reconciled rate: {numref}`sec-the-traffic-amplification-ratio-rank-spans-by-removable-byte`** — the `ATTN_CORE` node is `46_memcpy_124917_internal` in
 > `Archive/by-date/2026-10-13/staging-origin-nodes-dump/evidence/post_decode_ATTN_CORE_210node.json`.
 
 **The pass runs at 87–99 % of the DMA envelope — and the `~97 %` that used to stand here rests on a
 denominator that is ASSUMED, not measured.** It is **not inefficient — it is efficiently doing work
-that should not need doing**, which is the same shape of finding as the fp4 decode's fold (§3.4.5) and
+that should not need doing**, which is the same shape of finding as the fp4 decode's fold ({numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`) and
 the same one-line lesson: *check the job before you optimise the kernel.* **The lever is therefore
 TRAFFIC, not descriptor count.**
 
 - **`1.81 TB/s` is not a measurement.** It is the arithmetic midpoint of the range `1,731–1,888 GB/s`,
   and **that clause was retracted on 2026-10-11**: those points are the **TPC `memcpy_u8`** path, not
-  the DMA engine. **§1.6 carries no `1.81 TB/s` figure at all** — its DMA numbers are **1,775.1 /
-  1,776.6 / 2,021.3 / 2,028.4 GB/s** — and §1.6 explicitly rules this size class out: *"Below 16 MB
+  the DMA engine. **{numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at` carries no `1.81 TB/s` figure at all** — its DMA numbers are **1,775.1 /
+  1,776.6 / 2,021.3 / 2,028.4 GB/s** — and {numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at` explicitly rules this size class out: *"Below 16 MB
   we have no DMA-engine measurement at all."* **ASSUMED.**
 - **Against the four real DMA-engine points the honest figure is a band, not a point.** At the four
   measured points the byte floor is **7.6897 / 7.6832 / 6.7531 / 6.7294 ms/step**, so the stage sits at
@@ -2847,8 +2885,8 @@ envelope; **UNKNOWN** for the envelope below 16 MB.
 
 > **One apparent tension, and it dissolves — the `17.27` "concurrency" is a marker artefact.** The
 > arithmetic above implies **~101.6 GB/s per busy engine** at a "concurrency" of **17.27** — but
-> **17.28 descriptors in flight on a five-lane pool is impossible** (§1.2, *"five lanes in parallel"*),
-> because the DMA marker **self-overlaps 14.5×** its own union (§2.9 rule 2): `Σdur/union = 17.28` is
+> **17.28 descriptors in flight on a five-lane pool is impossible** ({numref}`sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes`, *"five lanes in parallel"*),
+> because the DMA marker **self-overlaps 14.5×** its own union ({numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 2): `Σdur/union = 17.28` is
 > **self-overlap, not concurrency**, so neither the per-engine rate nor any floor built on it stands.
 > At the real five-lane pool the descriptor floor is **26.04 ms/step = 3.35× the measurement**, and
 > **a floor cannot exceed its measurement**, so the descriptor reading is refuted by its own data. *(That
@@ -2872,11 +2910,11 @@ envelope; **UNKNOWN** for the envelope below 16 MB.
   both recipes, and both the decode and prefill compilations. And the trace's own `Σdur` for the
   `24_memcpy_*` population is **536.977 ms over 4 frames = 134.244 ms/step** (208,980 events =
   52,245/step) = **3.1220 ms/launch** — against the model's 3.7192: the model is **1.19× high**.
-  **Quote both; use neither as the other.** *(Read this against §1.7's per-transfer reading of the
+  **Quote both; use neither as the other.** *(Read this against {numref}`sec-the-cost-models-and-their-error-signs`'s per-transfer reading of the
   same field, where the measured window is **1.03–1.16× the model** — the opposite sign. The two are
-  not the same quantity: §1.7 compares one node's **window** with the model, this compares the model
+  not the same quantity: {numref}`sec-the-cost-models-and-their-error-signs` compares one node's **window** with the model, this compares the model
   with a **sum of descriptor durations over a 243-ROI node**. Neither number transfers to the other
-  case, and §2.10 trap 3's "optimistic lower bound" framing is therefore **size- and
+  case, and {numref}`sec-the-instrument-dumppostgraphs` trap 3's "optimistic lower bound" framing is therefore **size- and
   granularity-dependent, not a global sign**.)*
 * **The census: 118 instances, ONE distinct staging origin.** Over **21,763** post-graph files,
   **118** staging nodes appear — **31** decode + **28** prefill in `ATTN_PREAMBLE`, **30** decode +
@@ -2890,7 +2928,7 @@ envelope; **UNKNOWN** for the envelope below 16 MB.
 > run **97422…97661**), so `origin_nodes` alone **cannot name anything**. The instrument that *does*
 > name the tensor is the node's **`input_tensors` / `output_tensors` resolved through the graph's own
 > `tensors` table**, which carries `dtype`, `max_shape`, `strides`, `alias_of`, `offset`,
-> `allocation` and `persistent`. **Read the tensors, not the origin ids.** (§2.10.)
+> `allocation` and `persistent`. **Read the tensors, not the origin ids.** ({numref}`sec-the-instrument-dumppostgraphs`.)
 
 **The generalisable lesson for any span ranking: report LAUNCHES-PER-SPAN.** `ATTN_PREAMBLE`'s
 **9.8171 ms/step** own union is **79 % — one staging node that its boundary happens to enclose**,
@@ -2905,7 +2943,7 @@ the number of recipe launches it holds**, alongside its milliseconds. **MEASURED
 precondition is hard is a **stated mechanism, not an observation (`source read`)**: `DUMP_POST_GRAPHS`
 is written by the graph compiler, and a Synapse **recipe-cache hit loads a compiled blob and builds no
 graph** — so a warm cache is *stated* to yield an **empty dump directory and a false negative**, not an
-error. So §2.10's last bullet is **refined**, not upgraded: the cold-cache requirement is measured, and
+error. So {numref}`sec-the-instrument-dumppostgraphs`'s last bullet is **refined**, not upgraded: the cold-cache requirement is measured, and
 the failure mode is the mechanism the precaution is taken against.
 
 **The two-arm compile gate — and why the earlier attempt could not settle it.** *(Added 2026-10-13.)*
@@ -2947,11 +2985,12 @@ quantity evaluated at two row counts. **Do not read the one-row difference as a 
 *Artifact: `Archive/by-date/2026-10-13/staging-origin-nodes-dump/` — `REPORT.md` §1–§3, §5–§6,
 `evidence/post_decode_ATTN_PREAMBLE_111node.json`, `evidence/pre_decode_ATTN_PREAMBLE_111node.json`,
 `trace_census.json`, `staging_243.json`, `run.log`. The byte floor, the measured union and the 79 %
-share are the rewrite plan's own §0.3/§1.3/§0.7 arithmetic, restated here.*
+share are the rewrite plan's own §0.3/{numref}`sec-the-op-engine-map`/§0.7 arithmetic, restated here.*
 
 ---
 
-### 3.6.6 An in-place write costs what the functionaliser can SEE — a view-level write forces no second whole-buffer *allocation*, an opaque one is copied
+(sec-an-in-place-write-costs-what-the-functionaliser-can-see-a-vi)=
+### An in-place write costs what the functionaliser can SEE — a view-level write forces no second whole-buffer *allocation*, an opaque one is copied
 
 *(Added 2026-10-15. Microbenchmarks at the model's own slab geometry — **no model, no vLLM, no server**,
 so this is not a `[DSv4F]` workload measurement. One process per arm, cold recipe cache. The write is
@@ -2977,8 +3016,8 @@ landing is read off the returned window instead.)*
 >
 > **Peak allocation is not the whole cost of a write, and "no extra allocation" is not "free".** The
 > view-level spelling forces **no second whole-buffer allocation** — but it is the *same* spelling
-> §3.6.5 measures forcing a **strided-page staging pass** of 158.7 MB per layer-launch (13.65 GB/step;
-> **20.3 GB/step** under §3.6.5's own `43 → 64` launch correction). **Those are two different costs of
+> {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate` measures forcing a **strided-page staging pass** of 158.7 MB per layer-launch (13.65 GB/step;
+> **20.3 GB/step** under {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`'s own `43 → 64` launch correction). **Those are two different costs of
 > one write**, and this section is about the second one only. Read the two together.
 
 **What the two spellings are.** The shipped form is an advanced-index assignment into a **view** — the
@@ -2991,7 +3030,7 @@ page[blocks, offs] = kv                                             # view-level
 
 The expensive form is the *same write* performed inside a custom op that **declares its operand
 mutated** — a `Tensor(a!)` argument, or a Python op registered with `mutates_args=`. That is the route
-§3.6.5's rewrite would have taken, which is why this section sits here. *(The shipped page offset is
+{numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`'s rewrite would have taken, which is why this section sits here. *(The shipped page offset is
 per-layer and wide; the probe below runs with `off = 0` — see the scope paragraph.)*
 
 **The mechanism is torch's, and it needs no HPU to observe.** When a mutation is **opaque** — hidden
@@ -3038,8 +3077,8 @@ in only 224 of 21,763 files.) And the dump's own total is **run-dependent** (6 d
 at identical byte size, so they may be one memory re-typed, and the dump cannot say which. The reconciliation between the two readings is
 **UNKNOWN**. The one genuinely independent instrument is **wall time**: the opaque arm costs **+11.77
 ms/call** over the read-only control at the same geometry (11.988 vs 0.222 ms), which is **20.9–23.9 GB**
-at the measured DMA band (§1.6) and **26–28 GB** at the TPC band
-([Chapter 4](04-execution-model.md) §4.1.2) — note the whole-base nodes are TPC (`memcpy_bf16`, and a
+at the measured DMA band ({numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`) and **26–28 GB** at the TPC band
+({doc}`04-execution-model` {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`) — note the whole-base nodes are TPC (`memcpy_bf16`, and a
 `copy_fwd_i8` identity), not DMA. **The copies execute; they are not virtual.** *(Both bands are
 imported, not measured in this artifact.)*
 
@@ -3061,9 +3100,9 @@ answer on one compiler version is undefined behaviour with a lucky sample, not a
 it.** **MEASURED.**
 
 **Scope: the shipped port is in the class that forces no second whole-buffer allocation.** The model's own compiled
-dumps carry the `memcpy_dma` staging node §3.6.5 documents — `num_of_ROIs` **243**,
+dumps carry the `memcpy_dma` staging node {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate` documents — `num_of_ROIs` **243**,
 `dma_expected_duration` **3719.180392235825**, fed by a bf16 `[32768, 2422]` view of the slab — and both
-this probe's view-level arm and §3.6.5's own compile-gate **control 1** reproduce that node exactly, the
+this probe's view-level arm and {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`'s own compile-gate **control 1** reproduce that node exactly, the
 latter from a control that spells the **shipped expression** itself. So the identification is made against
 the model's own graph, and it is robust on the axis the snippet above fudges: the **118** instances in
 the model's decode dumps share one duration, one ROI count and one in-tensor descriptor across **43
@@ -3103,15 +3142,17 @@ figure lives — the canonically-named per-arm census does not carry those keys)
 And `Archive/by-date/2026-10-15/cow-mutability-torch/` — the CPU half: `REPORT.md`, `results.json`,
 `evidence/*.txt`, which is where the graph text above is quoted from. The adversarial review behind the
 retractions above is at `Archive/by-date/2026-10-15/cow-mutability-review/`. The staging node's own
-record, and the control that identifies the shipped expression, are §3.6.5's
+record, and the control that identifies the shipped expression, are {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`'s
 `Archive/by-date/2026-10-13/staging-origin-nodes-dump/` and
 `Archive/by-date/2026-10-13/compile-gate-run/`.*
 
 ---
 
-## 3.7 Multi-device, pinning, and concurrent processes
+(sec-multi-device-pinning-and-concurrent-processes)=
+## Multi-device, pinning, and concurrent processes
 
-### 3.7.1 There are four numberings of one card — and the **module id** is the one to reason and pin in
+(sec-there-are-four-numberings-of-one-card-and-the-module-id-is-t)=
+### There are four numberings of one card — and the **module id** is the one to reason and pin in
 
 - **Physical module id / AIP** — what `hl-smi -L` shows as each AIP's Module ID. **The card's
   identity, fixed per card** — and the numbering that the pin (`HLS_MODULE_ID`) and the
@@ -3132,7 +3173,7 @@ Nothing in the image reads it, so setting it *inside* a container is **inert** �
 `--device` flags are what actually isolate the cards. **INFERRED**
 `HABANA_VISIBLE_MODULES` **is not a filter in this stack** — no library in `/usr/lib/habanalabs/`
 contains the string, and the one C++ consumer uses it only as a **presence flag** before falling
-through to the by-type acquire. **INFERRED** *(grep + disassembly; `hpu_isolation` §2.3.)* Its real
+through to the by-type acquire. **INFERRED** *(grep + disassembly; `hpu_isolation` {numref}`sec-customness-is-not-the-discriminator-and-this-trap-is-worth-a`.)* Its real
 effect is the **local-index → module-id table** that `torch.hpu.set_device(i)` indexes. **MEASURED**
 *(`hls_module_id` §4.7 — the mapping was verified physically for all four indices.)*
 
@@ -3251,9 +3292,10 @@ serial, the two look identical. **MEASURED**
 > silent sharing and no state in which both run**: a 4-way arm requesting one module for all four
 > gave **exactly one winner and three identical failures**, and a **12-second-staggered** arm still
 > failed while the other modules sat free. **⇒ a pin set must be a PARTITION — one distinct module
-> per job.** **MEASURED** *(Archive/by-date/2026-10-11/hls_module_id/REPORT.md §4.3–§4.5.)*
+> per job.** **MEASURED** *(Archive/by-date/2026-10-11/hls_module_id/REPORT.md {numref}`sec-vector-registers-and-dtype-rules`–{numref}`sec-how-to-verify-any-of-this-yourself`.)*
 
-### 3.7.2 Setting `HABANA_VISIBLE_DEVICES` inside a container that already limited you is INERT — and confusing
+(sec-setting-habanavisibledevices-inside-a-container-that-already)=
+### Setting `HABANA_VISIBLE_DEVICES` inside a container that already limited you is INERT — and confusing
 
 **Check first, then decide.** On a bare host you will see 8 AIPs (untested here — we have only ever
 run in the 4-AIP container); the operative advice is to pin. **In a container that has already
@@ -3262,10 +3304,10 @@ here has NO effect** (nothing in the image reads it; it is a `habanalabs-contain
 consumed **outside** the container, and the container's `--device` flags are what actually isolate
 the cards). Do not rely on it, and do not try to pick global devices. Use relative numbering.
 **INFERRED** *(whole-image grep + disassembly of the one device-acquire site:
-`Archive/by-date/2026-10-11/hpu_isolation/REPORT.md` §2.3.)*
+`Archive/by-date/2026-10-11/hpu_isolation/REPORT.md` {numref}`sec-customness-is-not-the-discriminator-and-this-trap-is-worth-a`.)*
 
 On this 4-AIP box the container's allocation is **`HABANA_VISIBLE_MODULES=0,1,2,3`** — the host
-indices `2,6,0,3`, i.e. the same four cards (§3.7.1) — a clean dense local view over a physical
+indices `2,6,0,3`, i.e. the same four cards ({numref}`sec-there-are-four-numberings-of-one-card-and-the-module-id-is-t`) — a clean dense local view over a physical
 subset. **The module set is box-specific: read it, do not assume it.** That sentence is the durable
 one; the *value* moves — **four times** on this project, and the history is two paragraphs down.
 **Every one of the four is a real box's set**, which is the point: the value is not a fact about
@@ -3283,7 +3325,7 @@ containers."* ⇒ **"supported" is the vendor's word for the *count* of processo
 a *recommendation*.** The lists are **module IDs**: **2-Gaudi = `0,1`, `2,3`, `4,5` or `6,7`; 4-Gaudi
 = `0,1,2,3` or `4,5,6,7`.** And the page's **own first example is non-adjacent** — it mounts four
 processors with module IDs `5,4,7,6` — so a non-adjacent set is not forbidden by the page; it is
-simply **outside the recommended list**. *(Same vendor page and fetch as §3.7.1.)*
+simply **outside the recommended list**. *(Same vendor page and fetch as {numref}`sec-there-are-four-numberings-of-one-card-and-the-module-id-is-t`.)*
 
 **Our own container's allocation, and it has moved four times:** `4,5,6,7` — which **is** one of the
 two recommended 4-Gaudi combinations — until **2026-10-07** (archived as `4,5,6,7` on 2026-09-26 and
@@ -3316,7 +3358,8 @@ python -c "import torch, torch_hpu; print(torch.hpu.device_count())"
 
 **An idle device reads ~768 MiB used; much higher means a process holds it.** **MEASURED**
 
-### 3.7.3 Pinning a process
+(sec-pinning-a-process)=
+### Pinning a process
 
 **`HLS_MODULE_ID` is the primitive.** It names a **physical module id**, not a local index.
 
@@ -3331,7 +3374,7 @@ python -c "import torch, torch_hpu; print(torch.hpu.device_count())"
   **`ValueError: stoul` at allocation**, not at import. **MEASURED**
 - **`torch.hpu.set_device(i)` as the FIRST HPU call** is the in-process wrapper: it writes
   `HLS_MODULE_ID = HABANA_VISIBLE_MODULES[i]`. In one 4-AIP container — **the `0,3,6,7` allocation of
-  §3.7.1, not the current one** — the observed mapping was **0→0, 1→3, 2→6, 3→7**. Called after a
+  {numref}`sec-there-are-four-numberings-of-one-card-and-the-module-id-is-t`, not the current one** — the observed mapping was **0→0, 1→3, 2→6, 3→7**. Called after a
   device is already selected it is **silently ignored**. **MEASURED**
 - **It does not override an existing pin — *except* when that pin is `0`.** An existing
   `HLS_MODULE_ID` wins, so keep the environment pin and any `set_device(i)` **consistent**
@@ -3343,14 +3386,14 @@ python -c "import torch, torch_hpu; print(torch.hpu.device_count())"
   the **driver** still honours `0` — it pins to module 0 (`set_device(0)` writes `"0"` and lands on
   module 0; `hls_module_id` §4.7, `setdev_0/`); it is only this Python-side helper that treats `0`
   as `-1`. Never assume `set_device` is harmless when the pin is `0`.
-- **The pin set must be a partition.** Because acquisition is exclusive (§3.7.1), N jobs need N
+- **The pin set must be a partition.** Because acquisition is exclusive ({numref}`sec-there-are-four-numberings-of-one-card-and-the-module-id-is-t`), N jobs need N
   *distinct* module ids; giving two jobs the same id fails the second one. **MEASURED**
 - **A multi-rank job needs one distinct module per rank.** One shared `HLS_MODULE_ID` for the whole
   job **breaks** it — **3 of 4 processes died**, measured on four bare `torch_hpu` processes; the
   environment is inherited by spawned workers, so the same value reaches every rank (**INFERRED** —
   code analysis, not executed under a spawn). Distinct per-rank values work (four processes, one
   per module → `0,3,6,7`). **MEASURED** *(the bare-process arms; **not** a `vllm serve` job — see
-  §3.7.6.)*
+  {numref}`sec-what-this-section-does-not-know`.)*
 - **No self-report API works** — `current_device`, `current_device_index` and `tensor.device` all
   report **0**, even on processes physically on modules 3, 6 and 7. **Read
   `os.environ["HLS_MODULE_ID"]`** instead — and remember it is only meaningful if something *set*
@@ -3361,7 +3404,7 @@ python -c "import torch, torch_hpu; print(torch.hpu.device_count())"
 `synDeviceAcquireByDeviceType`, i.e. **first free module, skipping modules already held** (on this
 box: module `0`, then module `3`). Whether that order comes from the module table or from the
 driver's own enumeration is **not settled** — the two coincide here, so this arm cannot separate
-them (§3.9, item 16(a)). Two unpinned processes landed on *different* modules, and the pairing is
+them ({numref}`sec-the-unknown-register`, item 16(a)). Two unpinned processes landed on *different* modules, and the pairing is
 **not stable run to run** — it is a race. So unpinned concurrency already spreads; `HLS_MODULE_ID`
 buys **determinism**, not collision avoidance. **MEASURED**
 
@@ -3373,19 +3416,21 @@ stagger). The first two are **MEASURED here**; the launch race is recorded in th
 re-confirmed here. Never read it as "device taken", and never as "the pin failed". **Retry, then
 check the process table.**
 
-### 3.7.4 Concurrent processes do not perturb timing much — a 4-concurrent schedule is safe
+(sec-concurrent-processes-do-not-perturb-timing-much-a-4-concurre)=
+### Concurrent processes do not perturb timing much — a 4-concurrent schedule is safe
 
 - **< ~2 % device, < ~5 % host** perturbation from concurrency. **MEASURED**
 - **Two gotchas**: (a) **stagger launches by ~2 s** — a simultaneous start lost a process to
   `synStatus=8` in **3 of 5** attempts; (b) **never sample `hl-smi` during startup or teardown** — it
   shows a transient (98304 MiB). **MEASURED**
-- **You cannot share a module.** Acquisition is exclusive (§3.7.1), so "contention" between HPU
+- **You cannot share a module.** Acquisition is exclusive ({numref}`sec-there-are-four-numberings-of-one-card-and-the-module-id-is-t`), so "contention" between HPU
   processes on one module does not exist. A module reading above the ~768 MiB baseline has a process
   **holding** it — ordinarily **another HPU job** (another agent's, another user's, or your own),
   and only secondarily a non-HPU holder or a stale/interrupted run (an interrupted sandbox held a
   module for ~35 s). **MEASURED**
 
-### 3.7.5 Worker-process hygiene
+(sec-worker-process-hygiene)=
+### Worker-process hygiene
 
 - **Let the platform choose the worker launch method.** On HPU the multiprocessing method is
   auto-selected (`spawn`, because `fork` can hang on exit). **Forcing `fork` is a known dead end.**
@@ -3395,14 +3440,15 @@ check the process table.**
 - **Never `pkill -f` on a shared machine** — it kills other users' servers. Track the PID you spawned.
   **MEASURED** (and it is a shared-server rule, not just a performance rule)
 
-### 3.7.6 What this section does not know
+(sec-what-this-section-does-not-know)=
+### What this section does not know
 
 - **How a real `vllm serve` pins its workers end-to-end is UNKNOWN.** vllm-gaudi never references
   `HLS_MODULE_ID` (grep, whole tree) and calls `torch.accelerator.set_device_index(local_rank)`,
   which does **not** route to the acquire path. So a TP=N job spreads **by the by-type race**, not
   by a mechanism — our TP=4 runs complete, which under the exclusivity rule implies four distinct
   modules, but **no run read their placement back**. What *is* measured is the env-var path on a
-  bare `torch_hpu` process. The **UNKNOWN register (§3.9, item 16)** carries this with the
+  bare `torch_hpu` process. The **UNKNOWN register ({numref}`sec-the-unknown-register`, item 16)** carries this with the
   experiment that would settle it.
 - **Whether the module-id table also restricts the driver's unpinned choice is UNKNOWN.** The binary
   analysis finds no `HABANA_VISIBLE_MODULES` string in `libhl-thunk.so`, and the PT-bridge's by-type
@@ -3410,13 +3456,13 @@ check the process table.**
   (`hpu_isolation` §10.2). The two-process arm we *have* (two unpinned processes, watching which
   modules they take) used the container's **full** table, so it cannot separate the table from the
   container's `--device` cgroup: both processes land inside the table either way. A **discriminating**
-  arm is still open. *(§3.9, item 16(a); Chapter 1 §1.12.)*
+  arm is still open. *({numref}`sec-the-unknown-register`, item 16(a); {numref}`sec-what-this-chapter-leaves-unknown`.)*
 - **What `torch.device("hpu", N)` does when N ≠ the pinned module's index** — **MEASURED for an
   unpinned process**: the index is ignored, the bridge warns (`"hpu:X" notation is not supported
-  ...`), and every allocation lands on the process's one acquired module (`hls_module_id` §1.2). The
+  ...`), and every allocation lands on the process's one acquired module (`hls_module_id` {numref}`sec-the-dma-subsystem-eight-tids-four-cores-five-dram-sram-lanes`). The
   *pinned* variant is untested. Until it is settled, keep the environment pin and any
   `set_device(i)` **consistent**.
-- **The `~2 %` device / `~5 %` host figures above (§3.7.4) are *better* controlled than they
+- **The `~2 %` device / `~5 %` host figures above ({numref}`sec-concurrent-processes-do-not-perturb-timing-much-a-4-concurre`) are *better* controlled than they
   might read — but they are a bound, not a zero.** Each arm ran `torch.hpu.set_device(idx)` as
   its first HPU call, so it was **pinned**, and that pin is read back from the arm's own
   `HLS_MODULE_ID` (`0`, `3`, `6`, `7` for idx `0..3`). The run also samples `hl-smi` (`hl-smi
@@ -3425,14 +3471,15 @@ check the process table.**
   dev-heavy process on idx 3 reads as module **7** with its own 8389 MiB / 88 % footprint —
   but **not the arm's own**: module 0 reads the 768 MiB idle baseline in the samples that
   bracket the arm's run, and the single 98304 MiB reading on it is the init/teardown transient
-  of §3.7.4 gotcha (b), not a steady footprint. What is *not* controlled is the box's other
+  of {numref}`sec-concurrent-processes-do-not-perturb-timing-much-a-4-concurre` gotcha (b), not a steady footprint. What is *not* controlled is the box's other
   tenants: the run's own drift is **±5–7 %**, which is the dominant error term. **MEASURED**
   *(`Archive/by-date/2026-10-11/hpu_pinning/`: `timing_arm.py:33`, `timing_run.log`,
   `run_timing.sh`.)*
 
 ---
 
-## 3.8 The dead-end register
+(sec-the-dead-end-register)=
+## The dead-end register
 
 Every entry below cost real time. They are recorded so a port does not re-walk them. **This register is
 as valuable as the wins.**
@@ -3440,10 +3487,10 @@ as valuable as the wins.**
 | # | dead end | why it is dead | tag |
 |---|---|---|---|
 | 1 | **"Remove the `cat`"** | The graph compiler inserts `concat_logical` + `memcpy_dma` for GEMM operand staging regardless; a GEMM recipe contains DMA layout ops whether or not the user's cat is there. And the IR cannot decide critical-path membership. | **MEASURED** |
-| 2 | **A 256-entry LUT for the fp4 decode** | **Corrected 2026-10-12 — the dead end was the *diagnosis*, not the LUT.** The narrow observation was right **for the 4-argument call form** (equivalently the 6-argument form with `predicate = 1`) we tested: `v_i8_lookup_1c(idx, 0, 0, tbl, 1, 0)` emits `lookup_1c BV8_0 %V1, %V0, 0x0` — **no table operand** — so the caller's `lut` tensor is never loaded and four different tables give byte-identical output. **The generalisation to "not expressible on this ISA" was wrong.** What made a call-form bug look like an ISA limit: the kernel left the predicate at the header's **default of `1`** — a **constant predicate** — so the table load was **dead-code-eliminated**: the listing of `src/custom_ops/fp4_dequant_lut/kernels/gaudi2/fp4_dequant_lut_gaudi2.c` contains **no load of tensor `0x2` at all** (`rg 'ld_tnsr'` → only `0x1` and `0x0`), i.e. it was measuring a **no-LUT kernel** — **and the device run confirmed the symptom** (four byte-identical tables, `lut != base`, `CHECK: FAIL` in `Archive/by-date/2026-10-09/w1_lut_timing/logs/check.log`, whose archived kernel copy is byte-identical to the tree's at md5 `044e0a8d20437981fec6c416638d5db1`), **while the diagnosis went to the ISA instead of the call form.** The 6-argument form `v_i8_lookup_1c(idx, 0, SW_LUT_PTR, tbl, 1, 0)` — which needs `set_lut_256(2)` to write tensor 2's base into `LUT_FUNC256_BASE2_ADDR_LO/HI` — emits `lookup_1c BV8_0 lut_ptr …` and **does** read the table: with a `0..255` table and an index that is provably the column, the device returns **exactly the 256 table bytes** (256 distinct values, multiset identity), and against the shipped kernel the corrected arm is **bit-exact (0 differing bytes / 50,331,648 at the largest production shape)**. `lookup_1c` is a 128-lane instruction, so a 256-lane lookup is **2 instructions**; the corrected arm costs the **same 22 instructions/iteration** as the broken one and is **faster** — at `[4096,2048]`, span median over 60 launches, **32.16 µs vs `arith2`'s 50.51 µs**. ⇒ **This is not a dead end; it is a live, faster option.** *(Scope — and it is wider than "the lazy path is untested": (i) the standalone GC/recipe harness only, so the engine's lazy path is still untested; (ii) **the table covers `k ∈ [−8,7]` and the `min/max` clamp wraps silently outside it** — the `0 / 50,331,648` cell above is production shapes at **`k ∈ [−8,−1]`**, and the out-of-domain row of the same test is **NOT exact, max byte diff 6…130** — **and this checkpoint reaches `k = −9`** (byte 118, **1,070 groups**), so the arm as measured **wraps to the `k = −8` row on those groups**, a **load-time domain guard is mandatory**, and as things stand **that guard would not pass**; (iii) **the table is a new op input** — the signature becomes `(blocks, kexp, lut) -> (o0, o1)`. Device run and timing: `Archive/by-date/2026-10-09/lut_device/`; the domain limit is that README's §2 table and §6 condition 2; `k = −9` / 1,070 groups: §3.4.5 above and `Archive/by-date/2026-10-12/fp4-op-contract/REPORT.md` §3.2.)* | **MEASURED** (the narrow observation, and its falsification — our own compile listing + our own device run) |
+| 2 | **A 256-entry LUT for the fp4 decode** | **Corrected 2026-10-12 — the dead end was the *diagnosis*, not the LUT.** The narrow observation was right **for the 4-argument call form** (equivalently the 6-argument form with `predicate = 1`) we tested: `v_i8_lookup_1c(idx, 0, 0, tbl, 1, 0)` emits `lookup_1c BV8_0 %V1, %V0, 0x0` — **no table operand** — so the caller's `lut` tensor is never loaded and four different tables give byte-identical output. **The generalisation to "not expressible on this ISA" was wrong.** What made a call-form bug look like an ISA limit: the kernel left the predicate at the header's **default of `1`** — a **constant predicate** — so the table load was **dead-code-eliminated**: the listing of `src/custom_ops/fp4_dequant_lut/kernels/gaudi2/fp4_dequant_lut_gaudi2.c` contains **no load of tensor `0x2` at all** (`rg 'ld_tnsr'` → only `0x1` and `0x0`), i.e. it was measuring a **no-LUT kernel** — **and the device run confirmed the symptom** (four byte-identical tables, `lut != base`, `CHECK: FAIL` in `Archive/by-date/2026-10-09/w1_lut_timing/logs/check.log`, whose archived kernel copy is byte-identical to the tree's at md5 `044e0a8d20437981fec6c416638d5db1`), **while the diagnosis went to the ISA instead of the call form.** The 6-argument form `v_i8_lookup_1c(idx, 0, SW_LUT_PTR, tbl, 1, 0)` — which needs `set_lut_256(2)` to write tensor 2's base into `LUT_FUNC256_BASE2_ADDR_LO/HI` — emits `lookup_1c BV8_0 lut_ptr …` and **does** read the table: with a `0..255` table and an index that is provably the column, the device returns **exactly the 256 table bytes** (256 distinct values, multiset identity), and against the shipped kernel the corrected arm is **bit-exact (0 differing bytes / 50,331,648 at the largest production shape)**. `lookup_1c` is a 128-lane instruction, so a 256-lane lookup is **2 instructions**; the corrected arm costs the **same 22 instructions/iteration** as the broken one and is **faster** — at `[4096,2048]`, span median over 60 launches, **32.16 µs vs `arith2`'s 50.51 µs**. ⇒ **This is not a dead end; it is a live, faster option.** *(Scope — and it is wider than "the lazy path is untested": (i) the standalone GC/recipe harness only, so the engine's lazy path is still untested; (ii) **the table covers `k ∈ [−8,7]` and the `min/max` clamp wraps silently outside it** — the `0 / 50,331,648` cell above is production shapes at **`k ∈ [−8,−1]`**, and the out-of-domain row of the same test is **NOT exact, max byte diff 6…130** — **and this checkpoint reaches `k = −9`** (byte 118, **1,070 groups**), so the arm as measured **wraps to the `k = −8` row on those groups**, a **load-time domain guard is mandatory**, and as things stand **that guard would not pass**; (iii) **the table is a new op input** — the signature becomes `(blocks, kexp, lut) -> (o0, o1)`. Device run and timing: `Archive/by-date/2026-10-09/lut_device/`; the domain limit is that README's §2 table and §6 condition 2; `k = −9` / 1,070 groups: {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` above and `Archive/by-date/2026-10-12/fp4-op-contract/REPORT.md` {numref}`sec-the-m-1-gemv-ceiling-is-hbm-and-it-has-a-cliff`.)* | **MEASURED** (the narrow observation, and its falsification — our own compile listing + our own device run) |
 | 3 | **Re-expressing the dequant in native torch ops** | Bit-exact, and **21.7× slower** — 76 % of the cost is the `torch.gather` **int32 index** (a 100 MB index for a 25 MB payload). No chain of elementwise ops matches one fused memory-bound pass. | **MEASURED** |
 | 4 | **Pre-dequantizing experts at load time** | Doubles the weight bytes: **36.8 → 71.4 GB/rank** on a 96 GB card with 12.3 GB free. HBM-blocked. | **NOTE-CLAIM** |
-| 5 | **Two HPU streams for cross-engine overlap** | `CROSS = 0.0000` **with a valid precondition** (119.1 ops outstanding, both queues provably loaded). **CORRECTED 2026-10-12 — the precondition is superseded as this row's cited evidence; there are *two* distinct two-stream arms, so this row's arm was *not* the null test; and the "host cost explodes" clause has been moved to the arm it belongs to.** The "0/40 ops in flight" reading is the **E5 audit's `07_streams_indep`** (`Archive/by-date/2026-10-12/e5_method_audit/AUDIT.md` §6 — host-bound, 10.9 % device busy, 0.3 ops outstanding at `H_end`), a **null test**. But the arm *this row* quotes is the **`t2_graph_overlap` arm `t1_02_streams_tpc_mme`** (`Archive/by-date/2026-10-10/t2_graph_overlap/`, README §5), which is **device-bound** — 36 ops/step, **119.1 ops outstanding at `H_end`, 97.8 % device busy, both queues provably loaded** (`precondition_ok = True`) — so the "119.1 / both queues loaded" precondition was **valid for its own arm**, and the 0/40 null belongs to a *different* arm. A **device-bound** re-run (`str_bound`) adds a **third** such arm: `CROSS = 0.0000` **exactly, both runs**, **18.5 ops outstanding / 83.5 % device busy** (run 1) and **55.9 / 97.0 %** (run 2). The dead end therefore stands on **two** device-bound arms. **The "host cost explodes" clause is *not* supported by this row and is now attributed to arm 7.** *(Corrected 2026-10-12 — the clause's provenance is the E5 audit's `07_streams_indep`, the **host-bound** arm: 10.9 % device busy, 0.3 ops outstanding at `H_end`. It is overstated even there: the ~2 ms stream-switch cost that motivated it is profiler **inclusive self-time summed over nested frames**, not a real cost — two `torch.hpu.set_stream` calls measure **~10–24 µs** across **eight** archived calibrations — 9.8 µs in `t2_graph_overlap` (`Archive/by-date/2026-10-10/t2_graph_overlap/raw/calibration.json`), 12.6 / 13.1 / 21.5 µs in the three `recipe_dump` runs, and 22.4 / 22.6 / 22.8 / 23.9 µs in the four `overlap_dma_probe` runs (`Archive/by-date/2026-10-11/{recipe_dump,overlap_dma_probe}/raw*/calibration.json`) — so **9.8 µs is a 2.3× low outlier against a ~22–24 µs mode**. All eight share **one** timing method (the archived `t2_graph_overlap.py` `bench()`, `n=20, w=3`, imported by every driver that produced one of the eight), so the spread is **run-to-run, not methodological**. This row's own arm cannot carry it: `t1_02_streams_tpc_mme`'s record reads `host_issue_span_ms = 131.07` against `device_span_ms = 156.83`, `host_bound_unprofiled = False`.)** *(§2.12 item 6; `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` §3.1.)* | **MEASURED** (the re-run's precondition, asserted and passing) |
+| 5 | **Two HPU streams for cross-engine overlap** | `CROSS = 0.0000` **with a valid precondition** (119.1 ops outstanding, both queues provably loaded). **CORRECTED 2026-10-12 — the precondition is superseded as this row's cited evidence; there are *two* distinct two-stream arms, so this row's arm was *not* the null test; and the "host cost explodes" clause has been moved to the arm it belongs to.** The "0/40 ops in flight" reading is the **E5 audit's `07_streams_indep`** (`Archive/by-date/2026-10-12/e5_method_audit/AUDIT.md` §6 — host-bound, 10.9 % device busy, 0.3 ops outstanding at `H_end`), a **null test**. But the arm *this row* quotes is the **`t2_graph_overlap` arm `t1_02_streams_tpc_mme`** (`Archive/by-date/2026-10-10/t2_graph_overlap/`, README §5), which is **device-bound** — 36 ops/step, **119.1 ops outstanding at `H_end`, 97.8 % device busy, both queues provably loaded** (`precondition_ok = True`) — so the "119.1 / both queues loaded" precondition was **valid for its own arm**, and the 0/40 null belongs to a *different* arm. A **device-bound** re-run (`str_bound`) adds a **third** such arm: `CROSS = 0.0000` **exactly, both runs**, **18.5 ops outstanding / 83.5 % device busy** (run 1) and **55.9 / 97.0 %** (run 2). The dead end therefore stands on **two** device-bound arms. **The "host cost explodes" clause is *not* supported by this row and is now attributed to arm 7.** *(Corrected 2026-10-12 — the clause's provenance is the E5 audit's `07_streams_indep`, the **host-bound** arm: 10.9 % device busy, 0.3 ops outstanding at `H_end`. It is overstated even there: the ~2 ms stream-switch cost that motivated it is profiler **inclusive self-time summed over nested frames**, not a real cost — two `torch.hpu.set_stream` calls measure **~10–24 µs** across **eight** archived calibrations — 9.8 µs in `t2_graph_overlap` (`Archive/by-date/2026-10-10/t2_graph_overlap/raw/calibration.json`), 12.6 / 13.1 / 21.5 µs in the three `recipe_dump` runs, and 22.4 / 22.6 / 22.8 / 23.9 µs in the four `overlap_dma_probe` runs (`Archive/by-date/2026-10-11/{recipe_dump,overlap_dma_probe}/raw*/calibration.json`) — so **9.8 µs is a 2.3× low outlier against a ~22–24 µs mode**. All eight share **one** timing method (the archived `t2_graph_overlap.py` `bench()`, `n=20, w=3`, imported by every driver that produced one of the eight), so the spread is **run-to-run, not methodological**. This row's own arm cannot carry it: `t1_02_streams_tpc_mme`'s record reads `host_issue_span_ms = 131.07` against `device_span_ms = 156.83`, `host_bound_unprofiled = False`.)** *({numref}`sec-what-this-chapter-does-not-establish` item 6; `Archive/by-date/2026-10-12/engine-overlap/REPORT.md` {numref}`sec-prefill-and-decode-bind-on-different-resources`.)* | **MEASURED** (the re-run's precondition, asserted and passing) |
 | 6 | **"Avoid custom ops" as a heuristic** | **Refuted by the model's own op.** Three arms held customness fixed and flipped the outcome purely on **submission count**: custom op → 0.2217 at 1 submission; custom op → 0.0000 at 2; native op → 0.4179 at 1. The discriminator is the submission count. | **MEASURED** |
 | 7 | **Region coalescing alone** | Grouping 4 layers into one compiled unit **moved no operational count** — the *parameter*, not the region boundary, sets the instance count. | **MEASURED** |
 | 8 | **Launch count / sync count / recipe count as the lever** | r² 0.15 / 0.195 / 0.066, **all with the wrong sign**. | **MEASURED** |
@@ -3452,74 +3499,76 @@ as valuable as the wins.**
 | 11 | **Profiling with CPU activity enabled** | Inflates the trace's host span **~3×** and collapsed a queue-depth metric from 23.3 to 1.67, manufacturing a false empty queue. **Use HPU-activity-only profiling.** | **MEASURED** |
 | 12 | **`**`-globbing a dump directory** | Silently **skips the hidden `.graph_dumps/`** directory — one recon saw **24 of 1,141** files on its first pass. Use `os.walk`/`find`. | **MEASURED** |
 | 13 | **Counting "device ops" as a work-unit count** | A device event is a **replication count** — one event per (launch × TPC/DMA engine) — so kernel events ÷ recipe launches was **544 / 569 / 971** across three traces. **Not even a fixed multiple.** | **MEASURED** |
-| 14 | **Reaching the 48 MiB SRAM from your own code** | Every route *we tried* is closed. `synDeviceMalloc` at an SRAM address returns **`synSuccess` and relocates to DRAM**; `MEMORY_ATTRIBUTE_SRAM` carries a `// currently not supported` comment (**untried, not refuted** — a comment is not evidence); a TPC kernel **cannot name the address** (32-bit pointers — a 64-bit constant cast to a pointer compiles to `ld_l`/`st_l`, i.e. **local memory**, and *appears to work*); `AuxTensor.sramAlloc` is a **dead field with no readers**. Placement is the compiler's decision, not yours. **Chapter 7** is the whole map. | **MEASURED** |
-| 15 | **A node-count census as a cost model** | Metadata nodes (`Reshape`, `logical_slice_fwd`, `Split`, `Concatenate`, …) are numerous and **absent from the device trace**; conversely a family of 1–3 µs integer nodes can be **30 % of a step** while never reaching a per-node ranking. Node counts have **no device-time implication in either direction** — rank by **engine identity × count × mean duration**. §3.6.4. | **MEASURED** |
+| 14 | **Reaching the 48 MiB SRAM from your own code** | Every route *we tried* is closed. `synDeviceMalloc` at an SRAM address returns **`synSuccess` and relocates to DRAM**; `MEMORY_ATTRIBUTE_SRAM` carries a `// currently not supported` comment (**untried, not refuted** — a comment is not evidence); a TPC kernel **cannot name the address** (32-bit pointers — a 64-bit constant cast to a pointer compiles to `ld_l`/`st_l`, i.e. **local memory**, and *appears to work*); `AuxTensor.sramAlloc` is a **dead field with no readers**. Placement is the compiler's decision, not yours. **{doc}`07-sram`** is the whole map. | **MEASURED** |
+| 15 | **A node-count census as a cost model** | Metadata nodes (`Reshape`, `logical_slice_fwd`, `Split`, `Concatenate`, …) are numerous and **absent from the device trace**; conversely a family of 1–3 µs integer nodes can be **30 % of a step** while never reaching a per-node ranking. Node counts have **no device-time implication in either direction** — rank by **engine identity × count × mean duration**. {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`. | **MEASURED** |
 
 ---
 
-## 3.9 The UNKNOWN register
+(sec-the-unknown-register)=
+## The UNKNOWN register
 
 Stated, not omitted. Each has a note on what would settle it. **Seven entries have been closed since
 the first draft — items 1, 2, 3, 4, 10, 14 and 21 — and all are kept in place, marked CLOSED, so the
 resolutions are visible rather than silently deleted.** *(Item 3 was closed 2026-11-07 from the shipped
 TPC toolchain: the TPC kernel cost model runs at 1800 MHz on Gaudi 2, with its bandwidth getters
-hard-wired at 1700 — see Chapter 1 §1.7. Items 10 and 14 state the fp8 format as
+hard-wired at 1700 — see {numref}`sec-the-cost-models-and-their-error-signs`. Items 10 and 14 state the fp8 format as
 `e4m3fn` codes, bias 7. That is the **configured default** — the bias is **selectable**; see the bias
-subsection in §3.4.1.)*
+subsection in {numref}`sec-what-the-device-s-fp8-actually-is-settled`.)*
 
-**Items 17–20 are new, opened 2026-10-12 by the vendor-MXFP4-op conformance probe (§3.4.7) — they are
-additions, not closures.** **Item 21, opened 2026-10-13 by the fp4 LUT promotion (§3.4.8), is now
+**Items 17–20 are new, opened 2026-10-12 by the vendor-MXFP4-op conformance probe ({numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`) — they are
+additions, not closures.** **Item 21, opened 2026-10-13 by the fp4 LUT promotion ({numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`), is now
 CLOSED — the whole-model TP=4 run resolved it (below).** **Item 22 is new, opened 2026-10-13 by the
-two-arm compile gate (§3.6.5), and it is the *bound on that gate's result* rather than a new question.**
+two-arm compile gate ({numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`), and it is the *bound on that gate's result* rather than a new question.**
 **Item 23 is new, opened 2026-10-14, and it is a *negative*: it records an outside compiler failure
 that does *not* reproduce here, so it is scoped away from this stack rather than added to it.**
-**Item 24 is new, opened 2026-10-21 from a parallel port's batched-decode notes (§3.1.5), and
+**Item 24 is new, opened 2026-10-21 from a parallel port's batched-decode notes ({numref}`sec-batch-size-1-on-a-sparse-model-does-not-amortise-the-way-a-d`), and
 HALF-CLOSED 2026-10-24 by that port's own scaling study — its routed-expert mechanism is refuted, and
 what replaces it is measured; what remains open is a `merged`-per-token curve on *our* arm.**
-They are registered here rather than left inside §3.4.7 so that a reader who
+They are registered here rather than left inside {numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model` so that a reader who
 consults this register to find out what we do *not* know gets a complete answer.
 
 > **The habit that keeps this honest, and it is cheap.** When a later section **corrects or supersedes**
 > a pattern, the **earlier** section that **prescribes** it must be re-checked **in the same pass**. A
 > chapter that says *"do X"* in §A and *"X is wrong"* in §B is **worse than one that says nothing**,
 > because the reader stops at §A. A mechanical check — *extract every `§X.Y` reference and assert the
-> target heading exists* — found four broken references in this chapter, one of them **§3.4.4
-> prescribing exactly the decode that §3.4.5 says is wrong**. Run that check after any edit — and
+> target heading exists* — found four broken references in this chapter, one of them **{numref}`sec-the-e8m0-expert-scale-raw-uint8-bug-and-its-fix`
+> prescribing exactly the decode that {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` says is wrong**. Run that check after any edit — and
 > **scope it to refs whose preceding token is not a path**: a document-qualified ref written bare
-> (`` `REPORT.md` §2.1 ``) resolves against *this* chapter's §2.1 and **passes silently against the
+> (`` `REPORT.md` {numref}`sec-the-objects-and-the-one-word-that-matters` ``) resolves against *this* chapter's {numref}`sec-the-objects-and-the-one-word-that-matters` and **passes silently against the
 > wrong target**, while a bare `§7` or `§4.4` in the same style **false-fails**. Both are the check
 > lying about what it checked, in opposite directions.
 
 | # | UNKNOWN | what would settle it |
 |---|---|---|
-| ~~1~~ | ~~**SRAM size.** The only figure anywhere ("48 MB") is marked **unverified by its own erratum**; do not import it.~~ **CLOSED — RESOLVED 2026-10-11. The SRAM is 48 MiB on Gaudi 2** (`SRAM_SIZE = 0x3000000`); the "unverified" marking was right, and the figure survived checking. What *is* measured is unchanged — SRAM staging exists and is visible in the compiler's own output (`"allocation": "SRAM"`). *(Source, public and checkable: the upstream Linux kernel's habanalabs driver — `drivers/accel/habanalabs/include/gaudi2/gaudi2.h:41` (`SRAM_SIZE`); line numbers move between kernel releases, so check the symbol, not the line.)* **Full statement: Chapter 1 §1.5.** | — **done** |
-| ~~2~~ | ~~**L1/L2 cache sizes and behaviour.**~~ **CLOSED — RESOLVED 2026-10-11. There is NO L1/L2 cache, and the 48 MiB SRAM is the only on-die memory between HBM and per-TPC local memory.** The vendor's architecture diagram draws exactly that: the TPC's memory hierarchy is **HBM (96 GB) → 48 MB SRAM (on-die, shared, compiler-scheduled staging) → per-TPC local memory (1 KB scalar + 80 KB vector per core, private, kernel-programmer-managed)**, and **no cache level exists between them**. The TPC local memory is *not* the SRAM and is *not* a cache. *(the vendor's TPC user guide: `docs.habana.ai/en/latest/TPC/TPC_User_Guide/Processor_Architectural_Overview.html`.)* **⇒ A bandwidth model must not assume reuse from a cache: reuse has to be engineered into the dataflow (tiling into local memory / SRAM) or it does not happen.** *Substantive material is routed to Chapter 1; this entry is closed here so the register is not stale.* | — **done** |
-| ~~3~~ | ~~**Whether the TPC cost model consumes the *general* HAL reader** (2000 MHz) rather than an engine-specific one (1650 MHz).~~ **CLOSED — RESOLVED 2026-11-07. NO.** The TPC kernel cost model is in **`libTpcElfReader.so`** (not `libSynapse.so`): `CostModelNodeValueFull::getClockFrequency(DeviceId)` returns **1800 MHz for GAUDI2**, 1700 for GAUDI1/default, 1800 for GAUDI3. The **bandwidth** getters are hard-wired at **1700 MHz** on every device — 5.6 % below the cycle clock — which is the surviving caveat. The **DMA** cost model remains **EXCLUDED** (no clock call at all). **source read**; full statement in Chapter 1 §1.7. | — **done** |
-| ~~4~~ | ~~**The 512 MiB C++ bench point (1,646 GB/s)** — an outlier below the measured 256 MB and 1 GB points.~~ **CLOSED — RESOLVED 2026-10-11. The point is RETRACTED; both falsifiers ran.** **(a)** the bench **syncs per repetition**, so its wall time carries the launch+sync overhead (device union **530.5 µs** vs bench median **622.1 µs**, the ~90 µs gap being exactly that overhead); **(b)** the published number is an **arithmetic error** — the true quotient is **1,726 GB/s**, and 1,646 corresponds to **652.3 µs**, which is no bench statistic at all. The **corrected point is 2,023 GB/s** (flat 1-D 2,022.9 / shaped 2-D 2,023.5 — the **2-D hypothesis is DEAD**, 0.03 %) and **the curve is monotone**. *Artifact: `Archive/by-date/2026-10-11/dma_open_items/OPEN-ITEMS-c2-and-512MiB.md` §2; full treatment, including how the wrong point survived four passes, in **Chapter 1**.* | — **done** |
-| 5 | **Whether the engine's cross-engine intersections are real concurrency** (§3.6.3). **NARROWED 2026-10-12 — still OPEN, in both directions.** The deciding quantity is now measured rather than flagged: the ceiling on the co-residency inflation is **`p ≤ 2.200`**, the `p` **bracketed at** the engine's own TPC:DMA ratio is **2.23–2.28**, and `O/M = 1.02` — i.e. the intersection sits **just over the ceiling `O = M`** (≈100 % of available DMA work hidden, against ≈45 % of the measured `hpu_op` DMA union), so it **misses the `O ≤ M` test by 1–4 %** at the measured `p` and is **neither established as real nor dismissed as an artefact**. The knife-edge is quantified; the verdict is not changed. | **An engine-side `DUMP_POST_GRAPHS` on one W0 decode step** — it gives `M(W0)` directly and turns the extrapolation into a measurement. **NOT RUN** (needs a vLLM run). The deciding arm that was *missing* has now run and varies the quantity; what is still missing is the **engine's own `M`**. |
+| ~~1~~ | ~~**SRAM size.** The only figure anywhere ("48 MB") is marked **unverified by its own erratum**; do not import it.~~ **CLOSED — RESOLVED 2026-10-11. The SRAM is 48 MiB on Gaudi 2** (`SRAM_SIZE = 0x3000000`); the "unverified" marking was right, and the figure survived checking. What *is* measured is unchanged — SRAM staging exists and is visible in the compiler's own output (`"allocation": "SRAM"`). *(Source, public and checkable: the upstream Linux kernel's habanalabs driver — `drivers/accel/habanalabs/include/gaudi2/gaudi2.h:41` (`SRAM_SIZE`); line numbers move between kernel releases, so check the symbol, not the line.)* **Full statement: {numref}`sec-memory`.** | — **done** |
+| ~~2~~ | ~~**L1/L2 cache sizes and behaviour.**~~ **CLOSED — RESOLVED 2026-10-11. There is NO L1/L2 cache, and the 48 MiB SRAM is the only on-die memory between HBM and per-TPC local memory.** The vendor's architecture diagram draws exactly that: the TPC's memory hierarchy is **HBM (96 GB) → 48 MB SRAM (on-die, shared, compiler-scheduled staging) → per-TPC local memory (1 KB scalar + 80 KB vector per core, private, kernel-programmer-managed)**, and **no cache level exists between them**. The TPC local memory is *not* the SRAM and is *not* a cache. *(the vendor's TPC user guide: `docs.habana.ai/en/latest/TPC/TPC_User_Guide/Processor_Architectural_Overview.html`.)* **⇒ A bandwidth model must not assume reuse from a cache: reuse has to be engineered into the dataflow (tiling into local memory / SRAM) or it does not happen.** *Substantive material is routed to {doc}`01-basics`; this entry is closed here so the register is not stale.* | — **done** |
+| ~~3~~ | ~~**Whether the TPC cost model consumes the *general* HAL reader** (2000 MHz) rather than an engine-specific one (1650 MHz).~~ **CLOSED — RESOLVED 2026-11-07. NO.** The TPC kernel cost model is in **`libTpcElfReader.so`** (not `libSynapse.so`): `CostModelNodeValueFull::getClockFrequency(DeviceId)` returns **1800 MHz for GAUDI2**, 1700 for GAUDI1/default, 1800 for GAUDI3. The **bandwidth** getters are hard-wired at **1700 MHz** on every device — 5.6 % below the cycle clock — which is the surviving caveat. The **DMA** cost model remains **EXCLUDED** (no clock call at all). **source read**; full statement in {numref}`sec-the-cost-models-and-their-error-signs`. | — **done** |
+| ~~4~~ | ~~**The 512 MiB C++ bench point (1,646 GB/s)** — an outlier below the measured 256 MB and 1 GB points.~~ **CLOSED — RESOLVED 2026-10-11. The point is RETRACTED; both falsifiers ran.** **(a)** the bench **syncs per repetition**, so its wall time carries the launch+sync overhead (device union **530.5 µs** vs bench median **622.1 µs**, the ~90 µs gap being exactly that overhead); **(b)** the published number is an **arithmetic error** — the true quotient is **1,726 GB/s**, and 1,646 corresponds to **652.3 µs**, which is no bench statistic at all. The **corrected point is 2,023 GB/s** (flat 1-D 2,022.9 / shaped 2-D 2,023.5 — the **2-D hypothesis is DEAD**, 0.03 %) and **the curve is monotone**. *Artifact: `Archive/by-date/2026-10-11/dma_open_items/OPEN-ITEMS-c2-and-512MiB.md` §2; full treatment, including how the wrong point survived four passes, in **{doc}`01-basics`**.* | — **done** |
+| 5 | **Whether the engine's cross-engine intersections are real concurrency** ({numref}`sec-what-is-not-established-about-decode`). **NARROWED 2026-10-12 — still OPEN, in both directions.** The deciding quantity is now measured rather than flagged: the ceiling on the co-residency inflation is **`p ≤ 2.200`**, the `p` **bracketed at** the engine's own TPC:DMA ratio is **2.23–2.28**, and `O/M = 1.02` — i.e. the intersection sits **just over the ceiling `O = M`** (≈100 % of available DMA work hidden, against ≈45 % of the measured `hpu_op` DMA union), so it **misses the `O ≤ M` test by 1–4 %** at the measured `p` and is **neither established as real nor dismissed as an artefact**. The knife-edge is quantified; the verdict is not changed. | **An engine-side `DUMP_POST_GRAPHS` on one W0 decode step** — it gives `M(W0)` directly and turns the extrapolation into a measurement. **NOT RUN** (needs a vLLM run). The deciding arm that was *missing* has now run and varies the quantity; what is still missing is the **engine's own `M`**. |
 | 6 | **The ~21 ms host constant's sync-wait vs host-compute split.** | A runtime change so `synchronizeEvent` carries the calling OS tid, or a `record_function` at the point the C++ runtime issues the sync. |
-| 7 | **The per-recipe / per-step / per-queue split of the DMA window's fixed component.** Every sweep arm held nodes, recipes and queues constant, so it is **confounded**. **PARTIALLY NARROWED 2026-10-12.** The 2-D sweep does not vary recipes, but it settles two of the three axes: the window is **invariant to DMA queue load** (per-node `runs/step = 1.00` — one node execution is one contiguous window, marker fan-out 25×–130×) and it is **sensitive to a TPC co-tenant as a step, not a proportion** (the same 3072² node measures **8.89 µs** with no co-tenant (identical in both runs) and **22.4 µs** with one TPC mul (**run 2; run 1 measures 23.12 µs**), yet is **flat** across 1 / 2 / 4 TPC muls at fixed DMA). So most of the "fixed component" is a **first-co-tenant step**. | A sweep that varies **recipes** independently — that axis is still confounded (queue load and co-tenant are now partly covered; see §2.7's 2026-10-12 update and §2.12 item 5). |
-| 8 | **Composition for unequal cross-engine groups, or > 2 engines in one recipe.** **HALF-CLOSED 2026-10-12 — the `> 2 engines` half is measured; the unequal half is not.** Three engines in one recipe, independent: `union(all) = 0.7400` against `Σ[kernel] = 1.1232` and `max(single) = 0.6380`, so **all three co-schedule** and the third engine costs only **+0.102 ms** of union (pairwise, **this arm's own record** — corrected 2026-10-12, this parenthetical previously read `TPC∥DMA 0.63–0.99, MME∥DMA 0.79–0.89`, which is not the 3-engine arm's range: TPC∥DMAk 0.632, TPC∥DMAh 0.978, MME∥DMAk 0.549, MME∥DMAh 0.873, so **MME∥DMA here is 0.55–0.87**; over the wider set (**the twelve arms of the source report's §3.2 `ov` table**, `Archive/by-date/2026-10-12/engine-overlap/REPORT.md`) the spans are TPC∥DMAh 0.464–0.994 and MME∥DMAh 0.787–0.963). **Unequal cross-engine groups remain unmeasured** — every arm is duration-matched by construction, so the condition-4 failure regime was never reproduced. | For the unequal half: an arm with a deliberately unequal pair (e.g. 4:1 durations). For the 3-engine half: a **bottleneck-varied** 3-engine recipe (all measured arms are independent bodies). |
+| 7 | **The per-recipe / per-step / per-queue split of the DMA window's fixed component.** Every sweep arm held nodes, recipes and queues constant, so it is **confounded**. **PARTIALLY NARROWED 2026-10-12.** The 2-D sweep does not vary recipes, but it settles two of the three axes: the window is **invariant to DMA queue load** (per-node `runs/step = 1.00` — one node execution is one contiguous window, marker fan-out 25×–130×) and it is **sensitive to a TPC co-tenant as a step, not a proportion** (the same 3072² node measures **8.89 µs** with no co-tenant (identical in both runs) and **22.4 µs** with one TPC mul (**run 2; run 1 measures 23.12 µs**), yet is **flat** across 1 / 2 / 4 TPC muls at fixed DMA). So most of the "fixed component" is a **first-co-tenant step**. | A sweep that varies **recipes** independently — that axis is still confounded (queue load and co-tenant are now partly covered; see {numref}`sec-the-co-residency-effect-the-most-useful-worked-example-in-th`'s 2026-10-12 update and {numref}`sec-what-this-chapter-does-not-establish` item 5). |
+| 8 | **Composition for unequal cross-engine groups, or > 2 engines in one recipe.** **HALF-CLOSED 2026-10-12 — the `> 2 engines` half is measured; the unequal half is not.** Three engines in one recipe, independent: `union(all) = 0.7400` against `Σ[kernel] = 1.1232` and `max(single) = 0.6380`, so **all three co-schedule** and the third engine costs only **+0.102 ms** of union (pairwise, **this arm's own record** — corrected 2026-10-12, this parenthetical previously read `TPC∥DMA 0.63–0.99, MME∥DMA 0.79–0.89`, which is not the 3-engine arm's range: TPC∥DMAk 0.632, TPC∥DMAh 0.978, MME∥DMAk 0.549, MME∥DMAh 0.873, so **MME∥DMA here is 0.55–0.87**; over the wider set (**the twelve arms of the source report's {numref}`sec-the-m-1-gemv-ceiling-is-hbm-and-it-has-a-cliff` `ov` table**, `Archive/by-date/2026-10-12/engine-overlap/REPORT.md`) the spans are TPC∥DMAh 0.464–0.994 and MME∥DMAh 0.787–0.963). **Unequal cross-engine groups remain unmeasured** — every arm is duration-matched by construction, so the condition-4 failure regime was never reproduced. | For the unequal half: an arm with a deliberately unequal pair (e.g. 4:1 durations). For the 3-engine half: a **bottleneck-varied** 3-engine recipe (all measured arms are independent bodies). |
 | 9 | **Whether the three extra DMA tids (4073, 4082, 4083) are device or host.** Our reading splits an earlier "host PCIe" ruling on 4082/4083. | A targeted probe. |
-| ~~10~~ | ~~**Which description of the fp8 top bin is literally correct** (§3.4.1).~~ **CLOSED — RESOLVED 2026-10-11.** **The device's fp8 is `e4m3fn` codes (bias 7) truncated at 240; it is NOT `e4m3fnuz`.** `torch.float8_e4m3fnuz` is **not a supported dtype on HPU** (`is_supported_type` rejects it), the device's own **encoder** emits bias-7 codes (1.0 → `0x38`, 240 → `0x77`), and `cast_from_fp8` matches the CPU `e4m3fn` table **242/256** vs `e4m3fnuz` **1/256**. So the "storage = fnuz, decode = fn" split does **not** apply — the device does not *write* fnuz codes either. `float8_e4m3fnuz` contributes exactly **one** useful number to this stack: the ceiling **240**. **Full statement, the poison-code set, and the guard rule: §3.4.1.** *Provenance: settled by a decode+encode sweep on one HPU (one disclosed 11-second device probe), because the archive could not answer it.* | — **done** |
+| ~~10~~ | ~~**Which description of the fp8 top bin is literally correct** ({numref}`sec-what-the-device-s-fp8-actually-is-settled`).~~ **CLOSED — RESOLVED 2026-10-11.** **The device's fp8 is `e4m3fn` codes (bias 7) truncated at 240; it is NOT `e4m3fnuz`.** `torch.float8_e4m3fnuz` is **not a supported dtype on HPU** (`is_supported_type` rejects it), the device's own **encoder** emits bias-7 codes (1.0 → `0x38`, 240 → `0x77`), and `cast_from_fp8` matches the CPU `e4m3fn` table **242/256** vs `e4m3fnuz` **1/256**. So the "storage = fnuz, decode = fn" split does **not** apply — the device does not *write* fnuz codes either. `float8_e4m3fnuz` contributes exactly **one** useful number to this stack: the ceiling **240**. **Full statement, the poison-code set, and the guard rule: {numref}`sec-what-the-device-s-fp8-actually-is-settled`.** *Provenance: settled by a decode+encode sweep on one HPU (one disclosed 11-second device probe), because the archive could not answer it.* | — **done** |
 | 11 | **Whether the ~55 MB per compiled instance scales with the instance count.** If it does not, the memory is in transient activation workspace or per-launch state, and the specialization/memory tradeoff is void. | De-guard one region and re-measure the post-warmup footprint. |
 | 12 | **Whether the `cat` is on the critical path.** The IR cannot decide it (no unique node ids), and the one synthetic arm was inconclusive and changed the engine mix. | A GC-side post-graph dump from the real model, or an arm that holds the engine mix fixed. |
 | 13 | **The exact tensor/line that introduces a data-dependent size into the graph** on our own port. Candidate identified, not pinned. | Per-region guard-key inspection. |
-| ~~14~~ | ~~**Whether the fp8 reserved-bin rule is ENGINE-DEPENDENT** — i.e. whether the MME could decode the reserved bin differently from the TPC.~~ **CLOSED — RESOLVED 2026-10-11. NO: the rule is a property of the device, not of an engine.** **`MME == TPC byte-for-byte over all 256 codes: True`**, same 14-code mismatch set, measured **within one process on one code set** (so a within-run two-engine comparison, not two measurements days apart). Calibration passed first — **242/242 exact through the MME** — so the readout is a pure decode. **`e4m3fnuz` is excluded twice over on the MME**: it reads `0x76` as **224** (fnuz would be 112) and `0x80` as **0** (fnuz would be NaN). **⇒ the format statement needs no engine qualifier, and the guard's byte set `0x78–0x7E` / `0xF8–0xFE` is confirmed for BOTH engines.** *Mechanism worth keeping: the fp8 decode happens **inside the GEMM node** — a post-graph dump shows `MME GEMM ['hfloat8','hfloat8'] → ['bf16']` consuming fp8 directly with **no intervening cast**, so **no engine-attribution pass can ever see it** and would have reported "MME, no fp8 cast" and been silently wrong.* **Full statement: §3.4.1** (see also the closed item 10 above for the format itself). *Provenance: a second disclosed ~11-second device probe, with its own post-graph dump.* | — **done** |
-| **15** | **What SELECTS the fp8 exponent bias in a given recipe, and whether it is readable back.** The bias is **selectable** (`{3, 7, 11, 15}`, default **7**) and is carried **per op in the H2D scale tensor** (§3.4.1), but *which* mechanism sets it for a given op, and whether a compiled recipe's chosen bias is **observable** from a trace or a dump, is **not established**. This matters because §3.4.1's poison set is stated **for the default bias** — a recipe that selects another bias has a **different reserved bin**. | A recipe/dump inspection for a bias field, or a decode readout on an arm known to select a non-default bias. *(**Opened** by the bias finding — recorded rather than left implicit, so the closures of items 10 and 14 are not read as "fp8 is fully understood".)* |
+| ~~14~~ | ~~**Whether the fp8 reserved-bin rule is ENGINE-DEPENDENT** — i.e. whether the MME could decode the reserved bin differently from the TPC.~~ **CLOSED — RESOLVED 2026-10-11. NO: the rule is a property of the device, not of an engine.** **`MME == TPC byte-for-byte over all 256 codes: True`**, same 14-code mismatch set, measured **within one process on one code set** (so a within-run two-engine comparison, not two measurements days apart). Calibration passed first — **242/242 exact through the MME** — so the readout is a pure decode. **`e4m3fnuz` is excluded twice over on the MME**: it reads `0x76` as **224** (fnuz would be 112) and `0x80` as **0** (fnuz would be NaN). **⇒ the format statement needs no engine qualifier, and the guard's byte set `0x78–0x7E` / `0xF8–0xFE` is confirmed for BOTH engines.** *Mechanism worth keeping: the fp8 decode happens **inside the GEMM node** — a post-graph dump shows `MME GEMM ['hfloat8','hfloat8'] → ['bf16']` consuming fp8 directly with **no intervening cast**, so **no engine-attribution pass can ever see it** and would have reported "MME, no fp8 cast" and been silently wrong.* **Full statement: {numref}`sec-what-the-device-s-fp8-actually-is-settled`** (see also the closed item 10 above for the format itself). *Provenance: a second disclosed ~11-second device probe, with its own post-graph dump.* | — **done** |
+| **15** | **What SELECTS the fp8 exponent bias in a given recipe, and whether it is readable back.** The bias is **selectable** (`{3, 7, 11, 15}`, default **7**) and is carried **per op in the H2D scale tensor** ({numref}`sec-what-the-device-s-fp8-actually-is-settled`), but *which* mechanism sets it for a given op, and whether a compiled recipe's chosen bias is **observable** from a trace or a dump, is **not established**. This matters because {numref}`sec-what-the-device-s-fp8-actually-is-settled`'s poison set is stated **for the default bias** — a recipe that selects another bias has a **different reserved bin**. | A recipe/dump inspection for a bias field, or a decode readout on an arm known to select a non-default bias. *(**Opened** by the bias finding — recorded rather than left implicit, so the closures of items 10 and 14 are not read as "fp8 is fully understood".)* |
 | **16** | **How a real `vllm serve` pins its workers end-to-end — and therefore whether a TP=N launch is deterministic or a race.** vllm-gaudi **never references `HLS_MODULE_ID`** (grep, whole tree) and calls `torch.accelerator.set_device_index(local_rank)`, which **does not route** to the device-acquire path (`HPUHooks` does not override `setCurrentDevice`). The measured per-rank mechanism (`HLS_MODULE_ID` distinct per rank) was proven on bare `torch_hpu` processes only; the vLLM integration was deliberately not run. Two further device-pinning questions sit in the same place: **(a)** whether the module-id table also restricts the driver's unpinned by-type choice (**UNKNOWN** — the PT-bridge does not consult it (**INFERRED**), but the driver/thunk level is not settled; `hpu_isolation` §10.2), and **(b)** what `torch.device("hpu", N)` does when N ≠ the pinned module's index (**MEASURED** for an unpinned process — the index is ignored and the bridge warns; only the *pinned* variant is untested). | Launch the **real TP=4 server** with and without `HLS_MODULE_ID` exported per rank, and read each worker's device off `hl-smi`'s process table / `hl-smi -Q index,module_id,memory.used -f csv,nounits`. For (a): a **discriminating** two-process arm — a per-job `HABANA_VISIBLE_MODULES` that *excludes* a cgroup-exposed module, with **no** pin, watching which modules the processes take (the two-process arm we already have used the container's *full* table, so it cannot separate the table from the cgroup). For (b): one probe that pins module 6 and then allocates on `hpu:1` / `hpu:2`. *(Opened 2026-10-12; sources: `Archive/by-date/2026-10-11/hls_module_id/REPORT.md` §8, `hpu_isolation/REPORT.md` §10.1–§10.2.)* |
-| **17** | **The on-device semantics of the vendor MXFP4 op's GPT-SwiGLU / clamped path** — `bias_mxfp4_fused_weights` (`gpt_swiglu = true`, `mixture_of_experts_gen.cpp:1553`): the `limit`, the `alpha`, the `beta` / `(up+1)` term, and **the gate/up split layout**. **This is a different op and a different code path from the one we measured** — the non-bias `mxfp4_fused_weights` is `gpt_swiglu = false` (`:1441`) and its split is **measured as `halves`** (§3.4.7, row 3). The bias path's own split is **not** measured: a bridge test docstring (`tests/pytest_working/any_mode/test_hpu_mixture_of_experts_mxfp4.py:745`) says *interleaved*, while **vllm-gaudi**'s `swiglu_oai` reference (`vllm_gaudi/models/minimax_m3_sparse.py`) says split/first-half — a **doc-against-doc** disagreement we have not resolved. Do not read either document as evidence about the non-bias path. | A `bias_*` arm on a **non-degenerate** configuration (≥ 2 experts, random weights and biases — the vendor's own test shape). The probe's corner configuration (1 expert, `experts_min == experts_max`, identity `w12`, zero biases) **wedged the compute queue** with a 30 s timeout and was deliberately not retried. The cheapest first step is the **bf16** `bias_fused_weights` op, which traverses the same cguid GPT-SwiGLU lowering **without** the fp4 cast nodes, so it isolates whether the hang is fp4-specific. *(Opened 2026-10-12 by the vendor-op probe; §3.4.7; `Archive/by-date/2026-10-12/a1-probe/REPORT.md` §6 and `STATE_AFTER_HANG.md`.)* |
-| **18** | **The vendor MXFP4 op's decode *implementation* — two things about it are measured behaviour only.** **(a)** Whether its byte-255 e8m0 scale is `inf` or `NaN`: even `(code 0, byte 255)` — a weight of exactly `0.0` — returns NaN, which requires the *scale* to be non-finite, and the op **cannot distinguish** the two (`0 × either = NaN`). **(b)** The **mechanism of its flush-to-zero**: byte 0 → scale `2^-127` (an fp32 subnormal) is flushed to `0.0` for every nibble, and a bf16-subnormal product flushes too — measured behaviour, unmeasured cause. | Kernel source, which we do not have. *(Contrast our own stack, which **refuses** `0xFF` at load: §3.4.5; the checkpoint histogram showing `0xFF` is unreachable here — 0 occurrences in 8,858,370,048 routed-expert bytes — is at `src/gates/step_e8m0_byte255_gate.py`.)* *(Opened 2026-10-12; §3.4.7; `Archive/by-date/2026-10-12/fp4-builtin-conformance/REPORT.md` §2.1 and `REPORT.md` §7 items 1–2.)* |
-| **19** | **Multi-expert correctness of the vendor MXFP4 fused op.** The conformance probe used **one** expert. The vendor's own test uses **3 experts with `topk(2)`**, which is a **different contract**, and a naive all-zeros routing table gave garbage — so `experts_min` / `experts_max` with a real routing table is **not established**, and every axis in §3.4.7's table is single-expert. | The vendor test's own configuration (3 experts, `topk(2)`, random weights and biases) driven against a known-good reference. *(Opened 2026-10-12; §3.4.7; `Archive/by-date/2026-10-12/fp4-builtin-conformance/REPORT.md` §7.)* |
-| **20** | **A like-for-like cost of the vendor fused op against our dequant + fp8-GEMM chain — and its cost at the real production shape.** The only microbenchmark we have compares the vendor **whole fused op** (routing + 2 GEMMs + activation, **0.591 ms**) against our **dequant alone** (**0.409 ms**), so **no ratio may be quoted from it** (§3.4.7); the GEMM term — the term that would make the comparison meaningful — is **not measured at all**. Separately, the shape is **synthetic** (`T = 512, H = 4096, F = 2048`, one expert), not the real production shape with a real expert count. | Build the chain: our `fp4_dequant` **plus** the `fp8_gemm_v2` consumer at the same shape, timed under one protocol; then repeat at the production shape and expert count. *(Opened 2026-10-12; §3.4.7; `Archive/by-date/2026-10-12/fp4-builtin-conformance/REPORT.md` §4.4 and `REPORT.md` §7 items 5–6.)* |
-| ~~21~~ | ~~**Whether the promoted fp4 LUT path is safe — and as fast — end to end on the model.**~~ **CLOSED — RESOLVED 2026-10-13: the whole-model TP=4 decode RAN, it is bit-exact, and it is faster by 1.13× / 1.36× — not 3.853×.** Five arms, one engine process each, **four modules held simultaneously**, W0-anchor config, cold per-arm recipe cache. **Both real tables are bit-exact to the shipped path at model level** — `guarded` and `noguard_floor` each 24/24 token ids and **0 of 3072** logprob cells, `max|d| = 0` — and the tie cells are **reached**: **24 of 132,096 routed (token, layer, slot) events** land on a tie-carrying expert, and the amplified `tieprobe` table moves **24/24 positions**, so the `2⁻⁹ → 0` floor fix is a real, reached correction whose effect is **below the model's bf16 output resolution**. The **end-to-end** speedups are **1.1337× on the decode step** and **1.358× on the prefill step**; the **3.853×** is **kernel-local** (the dequant kernel alone at `[4096,2048]`) and is **not** a model-level speedup. Scope: one 35-token prompt, greedy, 24 steps × 2, `max_num_seqs = 1` — step walls, not throughput, and the prefill figure has **n = 2** (the measured-request-#1 ratio). *(§3.4.8; `Archive/by-date/2026-10-13/fp4-tp4-model-safety/REPORT.md` VERDICT and §2–§7; the earlier block-level and promotion evidence stays at `Archive/by-date/2026-10-13/fp4-lut-promotion-safety/REPORT.md` §5–§6, §9.)* | — **done** |
-| **22** | **The rewrite's per-launch cost — the plan's N4 — is unmeasured, and the two-arm compile gate does not measure it.** The gate (§3.6.5) establishes that the KV-slab staging pass **disappears** when the slab is a declared operand read and written through its base address; it does **not** establish what the replacement kernel costs. Its treatment op is a **skeleton** at the model's geometry (the model itself may not be edited), and the rewrite's floor still carries a per-launch term read off a **harness** kernel (§4.2.10's bundle law), not off model nodes. So *"the staging pass is removed"* is **MEASURED** while *"R costs `0.2324 ms/step`"* remains **DERIVED**. | Compile the **real** fused per-layer kernel at the model's own geometry and read its per-launch term off its own launch, the way §4.2.10's arms were read. *(Opened 2026-10-13 by the two-arm compile gate; §3.6.5; `Archive/by-date/2026-10-13/compile-gate-run/`.)* |
-| **23** | **Whether a graph whose operations do not form a single connected component breaks the compiler *here* — NO, not on this stack, and it is recorded as a NEGATIVE so nobody re-chases it.** An outside port (`github.com/thediymaker/autoresearch-gaudi`, MIT, commit `a629f04d6ec98224d7e2d31f2ffe70cb3f89d4df`, Habana **1.23.0 / torch 2.9.0**) reports a recurring hard failure: a graph region whose ops do not form one connected component — its own paraphrase, *"multiple connected components"* — hangs or errors in the Synapse tile-size calculator, and the fix is **more** `mark_step` boundaries, not fewer. *(The same source separates **horizontal batching** — one op over N independent instances — from **vertical fusion** — merging sequential stages into one recipe — and reports the first ahead and the second behind; §2.5.2 cites it for that asymmetry, and we have not measured either kind against the other.)* **On Habana 1.24.0 / torch 2.11.0a0 it does not reproduce.** 70 arms, each in its own subprocess under a hard wall-clock timeout with process-group kill, across both `PT_HPU_LAZY_MODE=1` + `mark_step` and `torch.compile(backend="hpu_backend")`: **49 of them handed the compiler a graph with ≥ 2 weakly-connected components, up to 8 in one graph — 0 hangs, 0 errors, 49/49 numerically correct**, every arm compiling in ≤ 0.4 s. The decisive form: lazy mode really does close a graph at `mark_step`, so the *same* computation can be handed over both ways — **one graph with 8 components (0.02 s)** and **8 graphs of 1 component (0.04 s)** — both compile, both correct, so **the prescribed workaround is unnecessary here.** *(That split control is lazy-mode-only: under `torch.compile` `mark_step` is inert, so the compile-config split arms are duplicates of their unsplit twins.)* **MEASURED** (our stack, 2026-10-14). **Scope, and it is the point of the entry: this is NOT a property of the stack this manual documents, and it is NOT a refutation — the failure may well be real on 1.23.0, which is what the source claims and what we cannot test.** What was **not** established: that the tile-size calculator was actually exercised is **INFERRED** (the arms carry MME ops and one arm maximises irreconcilable tilings, but the pass was not instrumented); everything tested was a **microbenchmark** (≤ 8 MB per tensor), so nothing is claimed about scale; and the source's own `train.py` was **never executed**. **The source's evidence problem, so its figures are not built on: its own documented example output block is internally inconsistent** — against its own constants it implies **~107 % of its stated BF16 peak**, and its MFU figure contradicts its own step count — **so its MFU must not be quoted as a measured Gaudi 2 result.** The repo has **no tests, no CI and no issues ever opened**, and **36 of its 46 commits are inherited from upstream.** | An arm on **Habana 1.23.0 / torch 2.9.0** — ideally the source's own `train.py` run there — which is the configuration the claim is scoped to and the one we cannot test. On our stack: instrument the tile-size pass (rather than inferring it ran from fast compiles of MME-bearing graphs), and repeat at model scale. *(Opened 2026-10-14; `Archive/by-date/2026-10-14/connected-components-repro/`.)* |
-| **24** | **HALF-CLOSED 2026-10-24 — the routed-expert half is answered (negatively); the `merged`-per-token half is not.** ~~The mechanism is INFERRED: on a sparse model the weight set is the **union of the routed experts**, which grows with the batch.~~ **REFUTED** by a direct test on a parallel port: routing diversity moves step time by **0.1–0.4 ms** at every n, and **D = 6 vs D = 36** is within **1 %**; the routed MoE explains **at most 1.16× of the step's 3.13×** growth. What the step *is* a function of is the **compiled bucket** — 10.4 / 25.9 / 32.5 ms at buckets 1/2/4, **flat in rows inside a bucket** (§3.1.5). **Still open:** this manual has **no** `merged`-per-token curve **on its own arm** — the campaign's serving arm never ran a concurrency sweep (`--max-num-seqs 1`, sweep **NOT RUN**) — and the parallel port's curve ends at bucket 4 because **bs > 4 does not compile** there. | The original ask stands, minus its second half: one arm at bs = **1, 2, 4, 8** on **our** code state, reading **`merged` per token** (§3.6.1) **and** the bucket each batch size maps to — the bucket, not the expert union, is the quantity to separate "the weights amortised" from "we crossed a step". *(Opened 2026-10-21; half-closed 2026-10-24 by the parallel port's own scaling study; §3.1.5.)* |
+| **17** | **The on-device semantics of the vendor MXFP4 op's GPT-SwiGLU / clamped path** — `bias_mxfp4_fused_weights` (`gpt_swiglu = true`, `mixture_of_experts_gen.cpp:1553`): the `limit`, the `alpha`, the `beta` / `(up+1)` term, and **the gate/up split layout**. **This is a different op and a different code path from the one we measured** — the non-bias `mxfp4_fused_weights` is `gpt_swiglu = false` (`:1441`) and its split is **measured as `halves`** ({numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`, row 3). The bias path's own split is **not** measured: a bridge test docstring (`tests/pytest_working/any_mode/test_hpu_mixture_of_experts_mxfp4.py:745`) says *interleaved*, while **vllm-gaudi**'s `swiglu_oai` reference (`vllm_gaudi/models/minimax_m3_sparse.py`) says split/first-half — a **doc-against-doc** disagreement we have not resolved. Do not read either document as evidence about the non-bias path. | A `bias_*` arm on a **non-degenerate** configuration (≥ 2 experts, random weights and biases — the vendor's own test shape). The probe's corner configuration (1 expert, `experts_min == experts_max`, identity `w12`, zero biases) **wedged the compute queue** with a 30 s timeout and was deliberately not retried. The cheapest first step is the **bf16** `bias_fused_weights` op, which traverses the same cguid GPT-SwiGLU lowering **without** the fp4 cast nodes, so it isolates whether the hang is fp4-specific. *(Opened 2026-10-12 by the vendor-op probe; {numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`; `Archive/by-date/2026-10-12/a1-probe/REPORT.md` §6 and `STATE_AFTER_HANG.md`.)* |
+| **18** | **The vendor MXFP4 op's decode *implementation* — two things about it are measured behaviour only.** **(a)** Whether its byte-255 e8m0 scale is `inf` or `NaN`: even `(code 0, byte 255)` — a weight of exactly `0.0` — returns NaN, which requires the *scale* to be non-finite, and the op **cannot distinguish** the two (`0 × either = NaN`). **(b)** The **mechanism of its flush-to-zero**: byte 0 → scale `2^-127` (an fp32 subnormal) is flushed to `0.0` for every nibble, and a bf16-subnormal product flushes too — measured behaviour, unmeasured cause. | Kernel source, which we do not have. *(Contrast our own stack, which **refuses** `0xFF` at load: {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`; the checkpoint histogram showing `0xFF` is unreachable here — 0 occurrences in 8,858,370,048 routed-expert bytes — is at `src/gates/step_e8m0_byte255_gate.py`.)* *(Opened 2026-10-12; {numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`; `Archive/by-date/2026-10-12/fp4-builtin-conformance/REPORT.md` {numref}`sec-the-objects-and-the-one-word-that-matters` and `REPORT.md` §7 items 1–2.)* |
+| **19** | **Multi-expert correctness of the vendor MXFP4 fused op.** The conformance probe used **one** expert. The vendor's own test uses **3 experts with `topk(2)`**, which is a **different contract**, and a naive all-zeros routing table gave garbage — so `experts_min` / `experts_max` with a real routing table is **not established**, and every axis in {numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`'s table is single-expert. | The vendor test's own configuration (3 experts, `topk(2)`, random weights and biases) driven against a known-good reference. *(Opened 2026-10-12; {numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`; `Archive/by-date/2026-10-12/fp4-builtin-conformance/REPORT.md` §7.)* |
+| **20** | **A like-for-like cost of the vendor fused op against our dequant + fp8-GEMM chain — and its cost at the real production shape.** The only microbenchmark we have compares the vendor **whole fused op** (routing + 2 GEMMs + activation, **0.591 ms**) against our **dequant alone** (**0.409 ms**), so **no ratio may be quoted from it** ({numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`); the GEMM term — the term that would make the comparison meaningful — is **not measured at all**. Separately, the shape is **synthetic** (`T = 512, H = 4096, F = 2048`, one expert), not the real production shape with a real expert count. | Build the chain: our `fp4_dequant` **plus** the `fp8_gemm_v2` consumer at the same shape, timed under one protocol; then repeat at the production shape and expert count. *(Opened 2026-10-12; {numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`; `Archive/by-date/2026-10-12/fp4-builtin-conformance/REPORT.md` {numref}`sec-shuffle-i8-a-correction-recorded-with-its-calibration` and `REPORT.md` §7 items 5–6.)* |
+| ~~21~~ | ~~**Whether the promoted fp4 LUT path is safe — and as fast — end to end on the model.**~~ **CLOSED — RESOLVED 2026-10-13: the whole-model TP=4 decode RAN, it is bit-exact, and it is faster by 1.13× / 1.36× — not 3.853×.** Five arms, one engine process each, **four modules held simultaneously**, W0-anchor config, cold per-arm recipe cache. **Both real tables are bit-exact to the shipped path at model level** — `guarded` and `noguard_floor` each 24/24 token ids and **0 of 3072** logprob cells, `max|d| = 0` — and the tie cells are **reached**: **24 of 132,096 routed (token, layer, slot) events** land on a tie-carrying expert, and the amplified `tieprobe` table moves **24/24 positions**, so the `2⁻⁹ → 0` floor fix is a real, reached correction whose effect is **below the model's bf16 output resolution**. The **end-to-end** speedups are **1.1337× on the decode step** and **1.358× on the prefill step**; the **3.853×** is **kernel-local** (the dequant kernel alone at `[4096,2048]`) and is **not** a model-level speedup. Scope: one 35-token prompt, greedy, 24 steps × 2, `max_num_seqs = 1` — step walls, not throughput, and the prefill figure has **n = 2** (the measured-request-#1 ratio). *({numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`; `Archive/by-date/2026-10-13/fp4-tp4-model-safety/REPORT.md` VERDICT and §2–§7; the earlier block-level and promotion evidence stays at `Archive/by-date/2026-10-13/fp4-lut-promotion-safety/REPORT.md` §5–§6, §9.)* | — **done** |
+| **22** | **The rewrite's per-launch cost — the plan's N4 — is unmeasured, and the two-arm compile gate does not measure it.** The gate ({numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`) establishes that the KV-slab staging pass **disappears** when the slab is a declared operand read and written through its base address; it does **not** establish what the replacement kernel costs. Its treatment op is a **skeleton** at the model's geometry (the model itself may not be edited), and the rewrite's floor still carries a per-launch term read off a **harness** kernel ({numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear`'s bundle law), not off model nodes. So *"the staging pass is removed"* is **MEASURED** while *"R costs `0.2324 ms/step`"* remains **DERIVED**. | Compile the **real** fused per-layer kernel at the model's own geometry and read its per-launch term off its own launch, the way {numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear`'s arms were read. *(Opened 2026-10-13 by the two-arm compile gate; {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`; `Archive/by-date/2026-10-13/compile-gate-run/`.)* |
+| **23** | **Whether a graph whose operations do not form a single connected component breaks the compiler *here* — NO, not on this stack, and it is recorded as a NEGATIVE so nobody re-chases it.** An outside port (`github.com/thediymaker/autoresearch-gaudi`, MIT, commit `a629f04d6ec98224d7e2d31f2ffe70cb3f89d4df`, Habana **1.23.0 / torch 2.9.0**) reports a recurring hard failure: a graph region whose ops do not form one connected component — its own paraphrase, *"multiple connected components"* — hangs or errors in the Synapse tile-size calculator, and the fix is **more** `mark_step` boundaries, not fewer. *(The same source separates **horizontal batching** — one op over N independent instances — from **vertical fusion** — merging sequential stages into one recipe — and reports the first ahead and the second behind; {numref}`sec-coalescing-is-the-direction-and-the-trap-that-makes-it-silen` cites it for that asymmetry, and we have not measured either kind against the other.)* **On Habana 1.24.0 / torch 2.11.0a0 it does not reproduce.** 70 arms, each in its own subprocess under a hard wall-clock timeout with process-group kill, across both `PT_HPU_LAZY_MODE=1` + `mark_step` and `torch.compile(backend="hpu_backend")`: **49 of them handed the compiler a graph with ≥ 2 weakly-connected components, up to 8 in one graph — 0 hangs, 0 errors, 49/49 numerically correct**, every arm compiling in ≤ 0.4 s. The decisive form: lazy mode really does close a graph at `mark_step`, so the *same* computation can be handed over both ways — **one graph with 8 components (0.02 s)** and **8 graphs of 1 component (0.04 s)** — both compile, both correct, so **the prescribed workaround is unnecessary here.** *(That split control is lazy-mode-only: under `torch.compile` `mark_step` is inert, so the compile-config split arms are duplicates of their unsplit twins.)* **MEASURED** (our stack, 2026-10-14). **Scope, and it is the point of the entry: this is NOT a property of the stack this manual documents, and it is NOT a refutation — the failure may well be real on 1.23.0, which is what the source claims and what we cannot test.** What was **not** established: that the tile-size calculator was actually exercised is **INFERRED** (the arms carry MME ops and one arm maximises irreconcilable tilings, but the pass was not instrumented); everything tested was a **microbenchmark** (≤ 8 MB per tensor), so nothing is claimed about scale; and the source's own `train.py` was **never executed**. **The source's evidence problem, so its figures are not built on: its own documented example output block is internally inconsistent** — against its own constants it implies **~107 % of its stated BF16 peak**, and its MFU figure contradicts its own step count — **so its MFU must not be quoted as a measured Gaudi 2 result.** The repo has **no tests, no CI and no issues ever opened**, and **36 of its 46 commits are inherited from upstream.** | An arm on **Habana 1.23.0 / torch 2.9.0** — ideally the source's own `train.py` run there — which is the configuration the claim is scoped to and the one we cannot test. On our stack: instrument the tile-size pass (rather than inferring it ran from fast compiles of MME-bearing graphs), and repeat at model scale. *(Opened 2026-10-14; `Archive/by-date/2026-10-14/connected-components-repro/`.)* |
+| **24** | **HALF-CLOSED 2026-10-24 — the routed-expert half is answered (negatively); the `merged`-per-token half is not.** ~~The mechanism is INFERRED: on a sparse model the weight set is the **union of the routed experts**, which grows with the batch.~~ **REFUTED** by a direct test on a parallel port: routing diversity moves step time by **0.1–0.4 ms** at every n, and **D = 6 vs D = 36** is within **1 %**; the routed MoE explains **at most 1.16× of the step's 3.13×** growth. What the step *is* a function of is the **compiled bucket** — 10.4 / 25.9 / 32.5 ms at buckets 1/2/4, **flat in rows inside a bucket** ({numref}`sec-batch-size-1-on-a-sparse-model-does-not-amortise-the-way-a-d`). **Still open:** this manual has **no** `merged`-per-token curve **on its own arm** — the campaign's serving arm never ran a concurrency sweep (`--max-num-seqs 1`, sweep **NOT RUN**) — and the parallel port's curve ends at bucket 4 because **bs > 4 does not compile** there. | The original ask stands, minus its second half: one arm at bs = **1, 2, 4, 8** on **our** code state, reading **`merged` per token** ({numref}`sec-the-two-term-relation`) **and** the bucket each batch size maps to — the bucket, not the expert union, is the quantity to separate "the weights amortised" from "we crossed a step". *(Opened 2026-10-21; half-closed 2026-10-24 by the parallel port's own scaling study; {numref}`sec-batch-size-1-on-a-sparse-model-does-not-amortise-the-way-a-d`.)* |
 
 ---
 
-## 3.10 The porting checklist
+(sec-the-porting-checklist)=
+## The porting checklist
 
 **In order. Each step is the next one's precondition.**
 
@@ -3527,11 +3576,11 @@ consults this register to find out what we do *not* know gets a complete answer.
 1. `hl-smi -L`; count AIPs, and read the module set with
    `hl-smi -Q index,module_id,serial,uuid -f csv,nounits`. **Decide the pinning story from what you
    see**, not from what you expect — the module set is box-specific, and the **module id** is the
-   numbering to pin in (§3.7.1). **Check the set against the vendor's recommended combinations before
+   numbering to pin in ({numref}`sec-there-are-four-numberings-of-one-card-and-the-module-id-is-t`). **Check the set against the vendor's recommended combinations before
    you build a TP group on it — in module IDs: 2-Gaudi = `0,1` / `2,3` / `4,5` / `6,7`; 4-Gaudi =
    `0,1,2,3` or `4,5,6,7`.** The recommendation covers the *combinations*, and the page's own example
    is non-adjacent — so a set outside the list is not forbidden, but **the manual cannot price it:
-   what a non-recommended set costs is not measured here** (§3.7.2).
+   what a non-recommended set costs is not measured here** ({numref}`sec-setting-habanavisibledevices-inside-a-container-that-already`).
 2. If a container already limited you, **do not set `HABANA_VISIBLE_DEVICES`** — inside the container
    it is **inert** (nothing in the image reads it), so it neither helps nor isolates.
 3. **Pin by module id, and make the pin set a partition.** Export `HLS_MODULE_ID=<module>` per job.
@@ -3551,7 +3600,7 @@ consults this register to find out what we do *not* know gets a complete answer.
 7. **Label each term by share**, and check whether the largest term is the one you were about to
    optimise. *(In our case it was not: attention 40.9 % vs MoE 30.7 %.)*
 8. Check whether the FLOPs term binds at all (`R < BW × AI`); for M = 1 decode it does not.
-9. Cost every byte at the right **engine** and the right **size** (§3.2.2).
+9. Cost every byte at the right **engine** and the right **size** ({numref}`sec-the-cliff-is-a-tpc-gemv-phenomenon-the-dma-engine-does-not-h`).
 
 **C. Get the formats right at load.**
 10. Inspect **every scale tensor's dtype**. Handle raw `uint8` exponent bytes explicitly.
@@ -3569,14 +3618,14 @@ consults this register to find out what we do *not* know gets a complete answer.
 
 **E. Only then optimise, and price in `merged`.**
 17. Report **`merged`** (device occupancy), not summed kernel time.
-18. Quote the wall relation **with its run set and its caveats** (§3.6.2).
-19. Check the dead-end register (§3.8) before starting anything on the list.
+18. Quote the wall relation **with its run set and its caveats** ({numref}`sec-the-caveats-and-they-are-the-point-of-this-section`).
+19. Check the dead-end register ({numref}`sec-the-dead-end-register`) before starting anything on the list.
 20. For a fused-expert idea, **first check whether the op reads the routed experts or all local
-    experts** — the read-set ratio is **10.7×** (6 of 64 vs all 64); against §3.4.6's 44.64 GB
+    experts** — the read-set ratio is **10.7×** (6 of 64 vs all 64); against {numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s 44.64 GB
     materialised path, routed-only is **12.9×** and all-local collapses to **1.21×**. *(Corrected
-    2026-10-14 — this line read `12.9× vs 1.21×`; §3.4.5.)*
+    2026-10-14 — this line read `12.9× vs 1.21×`; {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`.)*
 21. **When you fix a defect, sweep every place that *prescribes* the pattern you changed** — the
-    loader, the tests, your own notes, and the docs. In §3.4.5 each of the three defects was found by
+    loader, the tests, your own notes, and the docs. In {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` each of the three defects was found by
     reading **a different file from the one that was wrong**, and one of them was a document telling a
     reader to paste the broken line.
 22. **When you substitute a vendor-built artifact for a reference one, assert its symbols in *both*
@@ -3591,7 +3640,7 @@ consults this register to find out what we do *not* know gets a complete answer.
     `STATUS` line and built on. **An optional build variable is a silent failure mode: assert the
     feature's symbols, not the absence of a log line.** Working example: `1cat/build.sh`, whose
     self-check prints exports, `MISSING` against the reference library, and the feature's symbol count.
-    *(The measurement, with the counts in both directions: `1cat/REPORT.md` §5.1 and §5.3, and
+    *(The measurement, with the counts in both directions: `1cat/REPORT.md` {numref}`sec-the-failure-measured` and {numref}`sec-the-identity-knobs-set-before-the-run`, and
     `1cat/evidence/COUNTS.txt`.)*
     **`ldd -r` is the mirror of the same trap:** on a plugin library it reports every symbol that the
     *other* libraries in the process will supply as `undefined` (75 lines on our backend), so it reads
@@ -3616,7 +3665,7 @@ consults this register to find out what we do *not* know gets a complete answer.
     `known_kernel_libs()`, a list that deliberately omitted the image default — so "no promoted library
     is mapped" stayed true while the kernel database was already fixed, and a late write reported
     `applied` for as long as it existed. Read your detector's allow-list for what it *leaves out*.
-    *(§3.4.8.)*
+    *({numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`.)*
 26. **A harness that sets environment flags measures a configuration, not the product.** **MEASURED:**
     a `vllm serve` (HTTP) boot of the port **failed on all four ranks**, in the framework's
     bucketed prompt warm-up — bucket **11 of 90** (**INFERRED** from the progress bar; a **lower bound** on
@@ -3711,7 +3760,7 @@ consults this register to find out what we do *not* know gets a complete answer.
     (a serving-time-compiled `logsoftmax_fwd_f32` — a **different code path** from the offline arm's).
     **What it does NOT invalidate — the over-claim risk, stated explicitly:** the **performance** figures
     (a difference of order 1e-5 … 0.5 in a returned logprob cannot move a step wall), and this chapter's
-    **bit-exactness** claims, which are scoped to the **offline** path (§3.4.8). **What it DOES
+    **bit-exactness** claims, which are scoped to the **offline** path ({numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`). **What it DOES
     invalidate:** any **HTTP-vs-offline numeric comparison** — the server is not a function of its request,
     so such a comparison cannot attribute a difference to anything, including to the LUT.
     **The offline control, with its own caveat.** The offline engine path **is** reproducible in-process —
@@ -3722,7 +3771,7 @@ consults this register to find out what we do *not* know gets a complete answer.
     **On magnitude, do not repeat the "1–4 bf16 ULP" story.** Recomputed as exact rationals, **51 of 51**
     residuals are **not** multiples of `0.125`, the coarsest grid any residual needs is **2⁻¹⁵**, and both
     sides' logprobs are **float32-exact** — so these are ordinary float32 differences, spanning
-    **3e-5 … 0.53**. *(§3.4.8; `Archive/by-date/2026-10-13/serve-nondeterminism/REPORT.md` §1.1, §3–§5;
+    **3e-5 … 0.53**. *({numref}`sec-promoting-a-custom-kernel-variant-the-library-is-the-interfa`; `Archive/by-date/2026-10-13/serve-nondeterminism/REPORT.md` {numref}`sec-the-three-engines`, §3–§5;
     the measurement: `Archive/by-date/2026-10-13/vllm-serve-smoke-retry/REPORT.md` §5–§7 and §11 item 2.)*
 
 28. **An env knob that "does not exist" usually lives in the plugin, not in vLLM.** **MEASURED:** a
@@ -3750,7 +3799,7 @@ consults this register to find out what we do *not* know gets a complete answer.
 29. **A compile failure surfaces at a FLUSH POINT, not at the culprit — bisect with `synchronize()`
     markers, and two rounds is usually enough.** **MEASURED:** a graph-compile failure presented at a
     **D2H copy** (`token_host.copy_(token, non_blocking=True)`) — which is simply where the lazy graph
-    was flushed, and therefore *not* the location of the defect (§3.4.7's `synStatus 26` shows the
+    was flushed, and therefore *not* the location of the defect ({numref}`sec-the-vendor-mxfp4-fused-op-is-it-a-drop-in-for-a-new-model`'s `synStatus 26` shows the
     same pattern from the other side). Inserting `torch.hpu.synchronize()` at successive statement
     boundaries, behind an env flag, took it down in **two runs and no theory**: round 1 bracketed the
     model forward and **proved the forward was fine**, collapsing the search to four statements;
@@ -3764,7 +3813,8 @@ consults this register to find out what we do *not* know gets a complete answer.
 
 ---
 
-## 3.11 What this chapter deliberately does not claim
+(sec-what-this-chapter-deliberately-does-not-claim)=
+## What this chapter deliberately does not claim
 
 - **No general Gaudi 2 law from a single workload.** Every `[DSv4F]` number is one model on one box.
 - **No firm prefill saturation target.** The MME rate (430 TFLOP/s) is MEASURED but pending a **2× unit
@@ -3776,10 +3826,10 @@ consults this register to find out what we do *not* know gets a complete answer.
   `O = M`** — ceiling `p ≤ 2.200`, `p` **bracketed at** the engine's own ratio **2.23–2.28**, `O/M = 1.02` —
   so it **misses the `O ≤ M` test by 1–4 %** at the measured `p` and is **neither established as real
   concurrency nor dismissed as an artefact**, and this bullet's
-  "no claim either way" is **unchanged**. §3.6.3.)*
-- ~~**No SRAM size, no L1/L2 behaviour** (UNKNOWN).~~ **RESOLVED — both are settled: the SRAM is 48 MiB on Gaudi 2** (`drivers/accel/habanalabs/include/gaudi2/gaudi2.h:41`), **and there is no L1/L2 cache.** *Stated in §3.9 (items 1–2) and Chapter 1 §1.5.*
-- **No claim that removing the `cat` would help** — see §3.3.5; it is a recorded dead end.
-- **No claim that a fix in the tree is a *validated* fix.** The §3.4.5 review found the replacement
+  "no claim either way" is **unchanged**. {numref}`sec-what-is-not-established-about-decode`.)*
+- ~~**No SRAM size, no L1/L2 behaviour** (UNKNOWN).~~ **RESOLVED — both are settled: the SRAM is 48 MiB on Gaudi 2** (`drivers/accel/habanalabs/include/gaudi2/gaudi2.h:41`), **and there is no L1/L2 cache.** *Stated in {numref}`sec-the-unknown-register` (items 1–2) and {numref}`sec-memory`.*
+- **No claim that removing the `cat` would help** — see {numref}`sec-dead-end-remove-the-cat`; it is a recorded dead end.
+- **No claim that a fix in the tree is a *validated* fix.** The {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` review found the replacement
   test uninstalled, the headline check arm-dependent, and the first version of the fix changing an
   untested input class. **Re-run the contract on your own build; do not inherit a status block as
   evidence.**

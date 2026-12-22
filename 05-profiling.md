@@ -1,18 +1,19 @@
-# Chapter 5 — Profiling, and the identity chain
+# Profiling, and the identity chain
 
 **Read this before you take a profile you intend to act on.** A trace that cannot be joined to
 recipes and then to code is a *timing* instrument, not a *diagnostic* one — and the join is decided
 **before the run**, not during analysis. This chapter is about that decision, the chain it enables,
 and the traps that silently break it.
 
-The statistical material lives where it always did: **§1.8** (what a duration means, markers, unions,
-the gap decomposition), **§1.9** (the profiler shim), **§2.9** (ten rules of measurement discipline),
-**§2.10** (`DUMP_POST_GRAPHS`). This chapter does not repeat them; it covers **how a profile is tied
+The statistical material lives where it always did: **{numref}`sec-markers-and-what-a-duration-actually-means`** (what a duration means, markers, unions,
+the gap decomposition), **{numref}`sec-profiling-setup`** (the profiler shim), **{numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that`** (ten rules of measurement discipline),
+**{numref}`sec-the-instrument-dumppostgraphs`** (`DUMP_POST_GRAPHS`). This chapter does not repeat them; it covers **how a profile is tied
 to the code that produced it**, which none of them do.
 
 ---
 
-## 5.1 The failure, measured
+(sec-the-failure-measured)=
+## The failure, measured
 
 Two traces from the same campaign, same code family, both archived:
 
@@ -21,7 +22,7 @@ Two traces from the same campaign, same code family, both archived:
 | **E4** | 196 | **49** | **49 of 49** | `TORCH_TRACE` was set at run time |
 | **W0** | 1,228 | **121** | **0 of 121** | no `TORCH_TRACE` directory exists for it |
 
-W0 is the trace behind §3.6.4's device-time decomposition and §3.6.5's KV-slab finding. It carries
+W0 is the trace behind {numref}`sec-the-device-time-decomposition-for-orientation-dsv4f`'s device-time decomposition and {numref}`sec-the-largest-single-node-in-the-decode-step-is-a-kv-slab-mate`'s KV-slab finding. It carries
 1,228 region spans and 121 compile ids, and **not one of them can ever be named**, because the run
 did not set one environment variable. The spans are in the trace; the map from compile id to source
 line is *not* in the trace and is **unrecoverable afterwards** — it is written by dynamo during the
@@ -32,7 +33,8 @@ the identity knobs cannot be repaired by any amount of analysis.**
 
 ---
 
-## 5.2 The chain, and which legs are keys
+(sec-the-chain-and-which-legs-are-keys)=
+## The chain, and which legs are keys
 
 ```
 device event --(recipeId)--> recipe --(recipeName)--> post-graph dump --> node types / engines
@@ -48,13 +50,14 @@ device event --(recipeId)--> recipe --(recipeName)--> post-graph dump --> node t
 | 1 | device event → **recipe** | `args["recipeId"]` / `recipeHandle` | **always present** on engine-labelled events; 1,604 of 1,604 enqueues carry it on W0, 110 distinct recipes |
 | 2 | device event → **node** | event `name` = dump node `name` (`24_memcpy_116119_internal`) | **always present**; joins exactly, but only within one run (names embed per-run ids) |
 | 3 | recipe → **dump** | `args["recipeName"]` = the dump's `graph_name`; or `recipeId` = the dump header's `recipe_debug_id` | present — but **`recipeName` is the empty string on 1,252,091 of 1,253,723 device events (99.87 %)**, so key on the id, not the name |
-| 4 | launch → **region** | **containment** in a `Torch-Compiled Region` span | computable from the trace alone — **but only for the launch, never the device event** (§5.2.1) |
+| 4 | launch → **region** | **containment** in a `Torch-Compiled Region` span | computable from the trace alone — **but only for the launch, never the device event** ({numref}`sec-attribute-the-launch-never-the-device-event`) |
 | 5 | region → **code** | `Torch-Compiled Region: <compile_id>` → `TORCH_TRACE` `compilation_metrics` → `co_filename:co_firstlineno:co_name` | **only if `TORCH_TRACE` was set before the run** |
 
 Legs 1–3 are **keys**. Leg 4 is containment. Leg 5 is a key that only exists if you paid for it.
 **The leg that breaks in practice is 5**, and it breaks before the profile is taken.
 
-### 5.2.1 Attribute the LAUNCH, never the device event
+(sec-attribute-the-launch-never-the-device-event)=
+### Attribute the LAUNCH, never the device event
 
 A device event is **asynchronous**: it does not execute inside the host span that enqueued it.
 Attributing device events to regions by timestamp containment therefore fails — **measured: 3,551 of
@@ -72,7 +75,8 @@ was gated this way and **never emitted**, while `v41::prefill::*` and `v41::veri
 span actually appears in the trace before you rely on it.** An annotation you never checked is an
 instrument you do not have. **MEASURED**
 
-### 5.2.2 The one leg with no key at all: region → recipe
+(sec-the-one-leg-with-no-key-at-all-region-recipe)=
+### The one leg with no key at all: region → recipe
 
 `launch_recipe` carries **no args** — no handle, no id. `LaunchRecipe` (the runtime-thread
 submission) also carries no args. So region → recipe has to be **paired**, and the pairing is only
@@ -101,7 +105,7 @@ substituted name.
 branch `gaudi2-profiling-identity` (off upstream `v1.24.2`). Two changes: let the graph-name
 annotation through the filter, and emit the `jit`→`syn` form at `GraphExec::launch`. With those,
 the leg becomes a **key join** — measured on a three-block program here, and on a 40-layer
-MoE at 89.4 % coverage in §5.8.1:
+MoE at 89.4 % coverage in {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`:
 
 ```
 === region -> recipe: KEY JOIN via graph name (patched bridge)
@@ -129,7 +133,8 @@ its fallbacks and still refuses (`AMBIGUOUS`) rather than guessing.
 
 ---
 
-### 5.2.3 The device event's own name may be an ORDINAL, not a name
+(sec-the-device-event-s-own-name-may-be-an-ordinal-not-a-name)=
+### The device event's own name may be an ORDINAL, not a name
 
 The chain above resolves a *launch* to a region. There is a second question — **which graph node is
 this device interval?** — and on a real model the obvious answer fails for most intervals: generic TPC
@@ -159,12 +164,13 @@ a named graph node and a code path — node names carry `L_self/layers/N/<torch-
 
 > **⇒ Any profiling recipe that reports a large "unattributed" share should be suspected of this
 > lookup failure first**, before it is read as a property of the workload. The 89.4 % attribution in
-> §5.8.1 is a *Qwen* figure on a *1:1* mapping; it does not transfer to a model whose TPC work is
+> {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed` is a *Qwen* figure on a *1:1* mapping; it does not transfer to a model whose TPC work is
 > dominated by generic kernels.
 
 ---
 
-## 5.3 The identity knobs — set before the run
+(sec-the-identity-knobs-set-before-the-run)=
+## The identity knobs — set before the run
 
 ```python
 # BEFORE `import torch`. Both are read early and neither can be set afterwards.
@@ -174,7 +180,7 @@ os.environ["PT_HPU_RECIPE_CACHE_CONFIG"] = f"{cache_dir},false,8192,false"   # c
 ```
 
 - **`TORCH_TRACE` is the one people omit**, and its absence is the difference between the two rows in
-  §5.1. It costs **disk, not time**: ~450 MB per arm measured (5.89 GB across 13 arms), so it is a
+  {numref}`sec-the-failure-measured`. It costs **disk, not time**: ~450 MB per arm measured (5.89 GB across 13 arms), so it is a
   data-management decision as well as a profiling one.
 - **A cold recipe cache is a precondition, not a nicety.** A recipe deserialised from the cache is
   never re-dumped, so a warm cache gives an **empty dump** that reads as "nothing compiled".
@@ -188,7 +194,8 @@ an unattributable trace costs more in wasted analysis than the run costs to repe
 
 ---
 
-## 5.4 The activity mode is a decision with three answers
+(sec-the-activity-mode-is-a-decision-with-three-answers)=
+## The activity mode is a decision with three answers
 
 `ProfilerActivity.HPU` alone **drops every compile id**, because `Torch-Compiled Region` is a
 CPU-side dynamo annotation. Measured on identical runs: HPU-only gives **0 region spans**; CPU+HPU
@@ -204,8 +211,8 @@ of the same program:
 | HPU-only | 0.598 ms | 0.101 | 0.153 | 0.385 |
 
 **Device durations are unaffected** — 0.8 % on the merged union, ≤1 % per engine. What CPU collection
-*does* corrupt is the **host span and queue depth** (the ~3× host-span inflation in §1.9, and the
-`23.3 → 1.67` ops-outstanding collapse in §2.9 rule 6), which is what makes a device-bound arm look
+*does* corrupt is the **host span and queue depth** (the ~3× host-span inflation in {numref}`sec-profiling-setup`, and the
+`23.3 → 1.67` ops-outstanding collapse in {numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 6), which is what makes a device-bound arm look
 host-bound.
 
 ⇒ **Split the old rule into three:**
@@ -221,15 +228,16 @@ For most work the answer is therefore **CPU+HPU**, and the "profile HPU-only" ru
 
 ---
 
-## 5.5 The clip you must declare
+(sec-the-clip-you-must-declare)=
+## The clip you must declare
 
 Every per-step figure in this manual depends on a **clip**, and the manual has never defined one.
 State it in the artifact, because two counts of the same thing that differ by the step count are one
-measurement, not two (§2.9 rule 8).
+measurement, not two ({numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 8).
 
 The convention used here:
 
-```python
+```text
 steps = count of `python_function` events whose name ends in "_execute_model_generic"   # or 1
 ```
 
@@ -238,12 +246,14 @@ and then every per-step figure is `total / steps` over an explicitly named windo
 
 ---
 
-## 5.6 Collect
+(sec-collect)=
+## Collect
 
 **Which API you use depends on whether the model runs in-process or under an engine that owns the
 device.** Getting this wrong costs a full model load before it fails.
 
-### 5.6.1 A standalone program (you own the device)
+(sec-a-standalone-program-you-own-the-device)=
+### A standalone program (you own the device)
 
 ```python
 from torch.profiler import ProfilerActivity, profile
@@ -255,11 +265,12 @@ prof.start()
 torch.hpu.synchronize()
 prof.stop()
 
-# ONE workaround, required on torch 2.13 / Habana 1.24.2 (see §5.7.1):
+# ONE workaround, required on torch 2.13 / Habana 1.24.2 (see the export-bug section):
 prof.profiler.export_chrome_trace(path)                   # torch's own export passes 3 args; the shim takes 2
 ```
 
-### 5.6.2 A vLLM run (the engine owns the device — the common case)
+(sec-a-vllm-run-the-engine-owns-the-device-the-common-case)=
+### A vLLM run (the engine owns the device — the common case)
 
 **Do not use the block above.** With vLLM's multiprocess engine the device is owned by the
 `EngineCore` child, and any HPU-side call from the parent process dies:
@@ -288,22 +299,24 @@ llm.stop_profile()
 Two consequences worth stating:
 
 - **`Torch-Compiled Region` spans still arrive**, because the worker collects CPU activity — so the
-  attribution chain is intact. This is the same requirement as §5.4, satisfied by the worker's own
+  attribution chain is intact. This is the same requirement as {numref}`sec-the-activity-mode-is-a-decision-with-three-answers`, satisfied by the worker's own
   activity configuration rather than by your `ProfilerActivity` list.
 - **The warm-up generate must be outside the window.** With a cold recipe cache the first generate
   compiles the model; profiling it measures compilation.
 
-**Pre-flight every trace** with `devprobe.py` (§1.9): require `kernel` and `hpu_op` in the category
+**Pre-flight every trace** with `devprobe.py` ({numref}`sec-profiling-setup`): require `kernel` and `hpu_op` in the category
 histogram, and — for an attribution trace — require **`Torch-Compiled Region` spans**. A trace that
 has device events and no region spans is unattributable; say so and stop.
 
-**And gate the arm before quoting it** (`pending ≥ 2`, `device_busy ≥ 80 %`, §1.8).
+**And gate the arm before quoting it** (`pending ≥ 2`, `device_busy ≥ 80 %`, {numref}`sec-markers-and-what-a-duration-actually-means`).
 
 ---
 
-## 5.7 Four traps that cost runs
+(sec-four-traps-that-cost-runs)=
+## Four traps that cost runs
 
-### 5.7.1 An export bug on this build, and a second one that we suspected and then RETRACTED.
+(sec-an-export-bug-on-this-build-and-a-second-one-that-we-suspect)=
+### An export bug on this build, and a second one that we suspected and then RETRACTED.
 (a) **MEASURED, reproducible, reported upstream** (`HabanaAI/gaudi-pytorch-bridge` issue 23):
 `tensorboard_trace_handler` raises `TypeError: takes 2 positional arguments but 3 were given` —
 torch 2.13 calls `export_chrome_trace(path, metadata)` while the Habana shim at
@@ -314,8 +327,8 @@ window has completed, so the run is lost. Call the wrapped profiler's method dir
 **This is not a convenience-handler problem — it blocks profiling a vLLM run outright.** vLLM's own
 `start_profile()` path calls the same method in the worker, so a `vllm` profiling run dies with the
 same `TypeError` *after* a full model load (measured: 17–23 minutes on a 35 B model). Two ways out:
-install the fix in the environment (our fork carries it, §5.2.2), or drive the profiler yourself in a
-standalone process (§5.6.1). **The fix has to be in the interpreter that runs the worker**, not only
+install the fix in the environment (our fork carries it, {numref}`sec-the-one-leg-with-no-key-at-all-region-recipe`), or drive the profiler yourself in a
+standalone process ({numref}`sec-a-standalone-program-you-own-the-device`). **The fix has to be in the interpreter that runs the worker**, not only
 in a fork you have checked out — a fork does not change what `import` resolves to.
 
 (b) **RETRACTED.** An earlier version of this section claimed a second defect: that the exporter
@@ -331,16 +344,18 @@ If you *do* see `output_json.cpp: Failed to open … No such file or directory` 
 `json.exception.parse_error … empty input`, check first that the output **directory** still exists —
 that is the cause we could reproduce, and it is a property of the environment, not the library.
 
-### 5.7.2 The dumps land in a dot-directory.
+(sec-the-dumps-land-in-a-dot-directory)=
+### The dumps land in a dot-directory.
 `DUMP_POST_GRAPHS=<dir>` writes to
 `<dir>/.graph_dumps/`, so a non-recursive `listdir` reports **0 files** while the dumps sit one level
 down, and `glob("**")` **skips hidden directories entirely**. Use `os.walk`. This is not hypothetical:
 the first version of `attribute_chain.py` reported "0 recipes" against a directory holding 6.
 
-### 5.7.3 Sum versus union flips the answer.
+(sec-sum-versus-union-flips-the-answer)=
+### Sum versus union flips the answer.
 On a 30-line program, summing per-engine durations made
 a matmul block look DMA-bound (**DMA 0.673 ms > MME 0.595**); the unions give the correct **MME 0.152
-> DMA 0.107**. The cause is per-TPC replication — 400 DMA events against 160 MME events. §2.9 rule 1,
+> DMA 0.107**. The cause is per-TPC replication — 400 DMA events against 160 MME events. {numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that` rule 1,
 reproduced end to end.
 
 **And the same rule bites the arithmetic that *reports* coverage**, which is where we broke it. The
@@ -360,7 +375,8 @@ unexplained, and states that the three do not sum to 100 % because they are unio
 tells you a table is missing a third of the step. So it has to be right, and it has to be reported
 rather than implied.
 
-### 5.7.4 With a multiprocess engine, nothing HPU-side may run in the parent.
+(sec-with-a-multiprocess-engine-nothing-hpu-side-may-run-in-the-p)=
+### With a multiprocess engine, nothing HPU-side may run in the parent.
 Three instances, all
 measured, all the same root cause — the `EngineCore` child owns the device and the parent has no HPU
 context:
@@ -372,14 +388,15 @@ context:
 | `prof.start()` | same — the profiler acquires the device too |
 
 So a profiling harness for a vLLM run cannot be "wrap `llm.generate()` in a `torch.profiler` block".
-It must go through `llm.start_profile()` / `llm.stop_profile()` (§5.6.2), and any device statistics
+It must go through `llm.start_profile()` / `llm.stop_profile()` ({numref}`sec-a-vllm-run-the-engine-owns-the-device-the-common-case`), and any device statistics
 you want must come from the worker's own reporting (or from `hl-smi` outside the process), never from
 the parent. This is the same constraint the worker's own `mem_stats` documents: *the parent has no HPU
 context, and initialising one there reserves the device and breaks worker init.*
 
 ---
 
-## 5.8 The worked example
+(sec-the-worked-example)=
+## The worked example
 
 `examples/05-profiling/` carries a program built so the answer is known in advance — three blocks,
 one engine each, each its own `torch.compile` region, called from an **uncompiled** driver:
@@ -398,11 +415,12 @@ elementwise ops **fuse to one** TPC kernel, and the copy block is one `DmaMemcpy
 broadcast. **Read the dump, not just the engine mix** — a fused kernel and four kernels are the same
 engine and a different cost.
 
-### 5.8.1 The real model — 40 layers, 256 experts, 89.4 % attributed
+(sec-the-real-model-40-layers-256-experts-89-4-attributed)=
+### The real model — 40 layers, 256 experts, 89.4 % attributed
 
 The toy proves the mechanism. This proves it at scale, and it is the run that makes the chain worth
 having. **`Qwen/Qwen3.6-35B-A3B-FP8`** on one Gaudi 2: 35 GB of weights, 40 layers, 256 experts with
-8 active, profiled through `llm.start_profile()` (§5.6.2) with `TORCH_TRACE` and
+8 active, profiled through `llm.start_profile()` ({numref}`sec-a-vllm-run-the-engine-owns-the-device-the-common-case`) with `TORCH_TRACE` and
 `DUMP_POST_GRAPHS` set and a cold recipe cache.
 
 | | |
@@ -439,7 +457,8 @@ and it does. That agreement is the validation; a join that mis-attributed would 
 - **Timing is not comparable to anything.** Cold cache, graph dumping and CPU collection all distort
   it. This run is for identity.
 
-### 5.8.2 Two more keys available from the backend metrics
+(sec-two-more-keys-available-from-the-backend-metrics)=
+### Two more keys available from the backend metrics
 
 With `PT_HPU_METRICS_GC_DETAILS=1` and `PT_HPU_ENABLE_CACHE_METRICS=1` (set before the metrics module
 is imported), `habana_frameworks.torch.hpu.metrics.metric_global(name).stats()` returns, per compile:
@@ -466,23 +485,24 @@ which is a third identifier space. `stats()` returns a **list of pairs**, not a 
 
 ---
 
-## 5.9 What this chapter does not establish
+(sec-what-this-chapter-does-not-establish-2)=
+## What this chapter does not establish
 
 | # | open | what would settle it |
 |---|---|---|
-| 1 | ~~**A key for region → recipe.**~~ **CLOSED on a patched bridge, OPEN on stock.** Two small edits make it a key join — verified on a three-block program **and on a 40-layer MoE** (§5.8.1). On a stock installation it is still a pairing that fails on a real model. | — **done** on the patched bridge. The stock path stays open, and is why the fallbacks remain in the tool. |
-| ~~1a~~ | ~~**The one-to-many case is untested on a real model.** §5.8.1's run was 1:1.~~ **CLOSED — RESOLVED 2026-10-24, and the 1:1 run was the unrepresentative one.** On a parallel port's DSv4.1-Flash at **bs = 1 / 2 / 3**: **70 / 70 / 63 compile ids**, of which **3 / 2 / 1 compile ids carried more than one recipe**, and **1 / 1 / 0 recipes were shared by more than one compile id**. So the mapping is **not 1:1**, it **varies with batch size**, and Qwen's 23-ids-to-23-recipes (§5.8.1) is a property of that run, not of the chain. **The tool handles both directions — but quote the shape of the mapping with every result**, because a 1:1 run cannot distinguish *handled* from *hidden*. | — **done.** What remains open is 1c (the chain on this model, from our own arm). |
-| 1b | **33 compile ids, 23 mapped** in §5.8.1 — the other 10 launched no recipe the tool matched. | Per-compile-id inspection of those 10: the compile metric (§5.8.2) plus the dump set should say whether they compiled nothing, compiled to a recipe the dumper missed, or ran only eager work. |
-| 1c | **The chain has not been run on DeepSeek V4 Flash** — the port this manual is mostly about. Qwen proves the mechanism; it does not prove it on the model that matters here. | The same run shape as §5.8.1, on DSv4, at a batch size where its 121 compile ids and 110 recipes actually diverge. |
+| 1 | ~~**A key for region → recipe.**~~ **CLOSED on a patched bridge, OPEN on stock.** Two small edits make it a key join — verified on a three-block program **and on a 40-layer MoE** ({numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`). On a stock installation it is still a pairing that fails on a real model. | — **done** on the patched bridge. The stock path stays open, and is why the fallbacks remain in the tool. |
+| ~~1a~~ | ~~**The one-to-many case is untested on a real model.** {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`'s run was 1:1.~~ **CLOSED — RESOLVED 2026-10-24, and the 1:1 run was the unrepresentative one.** On a parallel port's DSv4.1-Flash at **bs = 1 / 2 / 3**: **70 / 70 / 63 compile ids**, of which **3 / 2 / 1 compile ids carried more than one recipe**, and **1 / 1 / 0 recipes were shared by more than one compile id**. So the mapping is **not 1:1**, it **varies with batch size**, and Qwen's 23-ids-to-23-recipes ({numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`) is a property of that run, not of the chain. **The tool handles both directions — but quote the shape of the mapping with every result**, because a 1:1 run cannot distinguish *handled* from *hidden*. | — **done.** What remains open is 1c (the chain on this model, from our own arm). |
+| 1b | **33 compile ids, 23 mapped** in {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed` — the other 10 launched no recipe the tool matched. | Per-compile-id inspection of those 10: the compile metric ({numref}`sec-two-more-keys-available-from-the-backend-metrics`) plus the dump set should say whether they compiled nothing, compiled to a recipe the dumper missed, or ran only eager work. |
+| 1c | **The chain has not been run on DeepSeek V4 Flash** — the port this manual is mostly about. Qwen proves the mechanism; it does not prove it on the model that matters here. | The same run shape as {numref}`sec-the-real-model-40-layers-256-experts-89-4-attributed`, on DSv4, at a batch size where its 121 compile ids and 110 recipes actually diverge. |
 | 2 | **Whether the compile-time metric can carry the compile id.** `graph_compilation.recipe` carries the graph name and duration, not the compile id. | Read the metric per compile — reset and re-read around a single region — and check whether a compile id is derivable; or ask the vendor. |
 | 3 | **`recipeId` == `recipe_debug_id` in general.** Established for this build and one run (three recipes, all matching). | A run where the two disagree, or the header documented. |
-| 4 | **Attribution of eager-placed nodes.** A node placed `eager` runs outside every recipe and emits no `LaunchRecipe` (§2.1), so it has a device event and no recipe. | Count them explicitly and report the residual rather than folding it into a recipe. |
+| 4 | **Attribution of eager-placed nodes.** A node placed `eager` runs outside every recipe and emits no `LaunchRecipe` ({numref}`sec-the-objects-and-the-one-word-that-matters`), so it has a device event and no recipe. | Count them explicitly and report the residual rather than folding it into a recipe. |
 | 5 | **The cost of `TORCH_TRACE` in wall time** (as opposed to the ~450 MB/arm of disk). | A timed A/B with and without it on the same arm. |
 
 ---
 
 **Tagging convention** as throughout: **MEASURED** / **ASSUMED** / **INFERRED** / **UNKNOWN**, see
 `README.md`. The figures in this chapter are from one 4-AIP Gaudi 2 container, torch 2.13.0 /
-Habana 1.24.2, driver 1.24.2 — and the export bug in §5.7.1 is **version-specific** (reported
+Habana 1.24.2, driver 1.24.2 — and the export bug in {numref}`sec-an-export-bug-on-this-build-and-a-second-one-that-we-suspect` is **version-specific** (reported
 upstream as `HabanaAI/gaudi-pytorch-bridge` issue 23); check it before assuming the workaround is
-still needed. §5.7.1 also records a **retracted** claim, deliberately kept visible.
+still needed. {numref}`sec-an-export-bug-on-this-build-and-a-second-one-that-we-suspect` also records a **retracted** claim, deliberately kept visible.

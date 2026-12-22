@@ -1096,7 +1096,7 @@ Verified here: both `d1de7877…`, byte-identical.
 
 `evidence/run/process.json` records the exact argv of the last boot:
 
-```json
+```text
 [".../venv/bin/python", "-m", "vllm_gaudi.entrypoints.deepseek_v41",
  ".../weights/prepared", "--checkpoint-audit", ".../evidence/upstream-audit",
  "--host", "127.0.0.1", "--port", os.environ.get("PORT", "8021"), "--max-model-len", "524288",

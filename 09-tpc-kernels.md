@@ -1,4 +1,4 @@
-# 9. Writing and shipping a TPC kernel
+# Writing and shipping a TPC kernel
 
 **Status: draft.** Tags follow the manual's convention — **MEASURED** / **source read** / **ASSUMED** /
 **INFERRED** / **UNKNOWN** ([README](README.md#how-to-read-this-manual)). Every number below is restated
@@ -7,42 +7,43 @@ from the artifact beside it, and each carries the conditions it is valid under.
 **What this chapter is.** The **workflow** of shipping a hand-written TPC kernel: the two artifacts, the
 compiler invocation, the `objcopy` embed, the host glue, how Synapse finds the kernel, how to expose it to
 PyTorch, how to test it, and what goes wrong. The programming model — VLIW bundles, vector registers,
-dtypes, the index space as the work-division unit — is [chapter 4](04-execution-model.md), and **this
-chapter cross-references it rather than restating it**. It assumes [§4.2.9](04-execution-model.md) (the
-index-space point is the cost unit), [§4.3.1](04-execution-model.md) (one 256-byte register, 64 lanes for
-`f32`), [§2.3–§2.4](02-regions.md) (the `custom_op` namespace short-circuit, which is why §9.7 exists) and
-[§7.4](07-sram.md) (a TPC pointer is 32 bits, so a literal address compiles to a *local* access).
+dtypes, the index space as the work-division unit — is {doc}`04-execution-model`, and **this
+chapter cross-references it rather than restating it**. It assumes {numref}`sec-how-long-does-a-node-take-the-index-space-is-the-work-divisi` (the
+index-space point is the cost unit), {numref}`sec-one-register-256-bytes-one-native-lane-width-per-element-siz` (one 256-byte register, 64 lanes for
+`f32`), {numref}`sec-customness-is-not-the-discriminator-and-this-trap-is-worth-a` (the `custom_op` namespace short-circuit, which is why {numref}`sec-the-performance-fact-that-matters-most-and-it-is-not-in-this` exists) and
+{numref}`sec-the-routes-that-do-not-work-and-one-nobody-has-tried` (a TPC pointer is 32 bits, so a literal address compiles to a *local* access).
 
-**It is chapter 9 because the manual appends.** [Chapter 4](04-execution-model.md)'s preface states the
+**It is chapter 9 because the manual appends.** {doc}`04-execution-model`'s preface states the
 rule: *"The material is the layer under chapter 1, but renumbering the three existing chapters would
 rewrite their cross-references and their history. The manual appends; it does not renumber."* Nine is the
 next free number, and the position is honest rather than chronological.
 
-**The worked example is in this repo and it runs.** [`examples/09-tpc-kernel/`](examples/09-tpc-kernel/) is
+**The worked example is in this repo and it runs.** [`examples/09-tpc-kernel/`](examples/09-tpc-kernel/README.md) is
 an FP32 `add 1` kernel, GUID `add1_fwd_f32_gaudi2`, exposed as `torch.ops.custom_op.custom_add1`, vendored
 from <https://github.com/NatTuck/add1-gaudi2> (commit `2220281`, 2026-07-27). **Every paste below is that
 example's real output**, on the container this chapter was written in: Gaudi 2 `HL-225` modules `4,5`,
 driver `1.24.2-52a555d`, firmware `hl-gaudi2-1.24.0-fw-62.6.2-sec-11`, `tpc-clang` 2.7.33 (clang 14.0.5),
 `torch` 2.13.0a0+git2469d18, Python 3.12. Where a claim is instead read out of a source file it says so and
-gives the file and line. **Where I could not make something work, §9.5 and §9.10 say so.**
+gives the file and line. **Where I could not make something work, {numref}`sec-gckernelpath-and-the-sharp-edge-in-the-recipe-cache` and {numref}`sec-what-this-chapter-leaves-unknown-4` say so.**
 
 ---
 
-## 9.1 The two artifacts you must produce
+(sec-the-two-artifacts-you-must-produce)=
+## The two artifacts you must produce
 
 A TPC kernel reaches the device as **two** artifacts, built in this order, and they fail differently. A
 third — the PyTorch extension — is optional for the device and required for the op.
 
 | # | artifact | what it contains | failure if wrong |
 |---|---|---|---|
-| **1** | **device ELF** `add1_fwd_f32_gaudi2.o` | the TPC machine code: one `main`, one `tpc_metadata`, one `tpc_compiler` section | compile error (loud), or a wrong access in the listing (silent — §9.9) |
-| **2** | **host glue library** `libadd1_kernels.so` | the ELF **embedded as a byte array**, plus `GetKernelGuids` / `InstantiateTpcKernel` / `GetShapeInference` | links clean, runs with a generic error (§9.3, §9.5) |
+| **1** | **device ELF** `add1_fwd_f32_gaudi2.o` | the TPC machine code: one `main`, one `tpc_metadata`, one `tpc_compiler` section | compile error (loud), or a wrong access in the listing (silent — {numref}`sec-what-goes-wrong`) |
+| **2** | **host glue library** `libadd1_kernels.so` | the ELF **embedded as a byte array**, plus `GetKernelGuids` / `InstantiateTpcKernel` / `GetShapeInference` | links clean, runs with a generic error ({numref}`sec-tpc-clang-and-the-objcopy-i-binary-embed`, {numref}`sec-gckernelpath-and-the-sharp-edge-in-the-recipe-cache`) |
 | **3** | **torch extension** `hpu_custom_add1…so` | the `TORCH_LIBRARY(custom_op, …)` registration and the call into the Habana op registry | import or dispatch error, at the Python layer |
 
 **The dependency is one-way and total**: artifact 2 cannot exist without 1 (it embeds its bytes), and
 artifact 3 is useless without 2 (it names a GUID only 2 can supply). **Nothing in the chain is checked by the
-next link** — `g++` links a glue library whose embedded symbol is missing (§9.3), and Synapse accepts a GUID
-whose kernel never runs (§9.5).
+next link** — `g++` links a glue library whose embedded symbol is missing ({numref}`sec-tpc-clang-and-the-objcopy-i-binary-embed`), and Synapse accepts a GUID
+whose kernel never runs ({numref}`sec-gckernelpath-and-the-sharp-edge-in-the-recipe-cache`).
 
 In the example: artifact 1 is `tpc_kernel_lib/kernels/gaudi2/add1_fwd_f32_gaudi2.c` → `tpc_kernel_lib/build/`;
 artifact 2 is `tpc_kernel_lib/src/` (entry points + glue) → the same `build/`; artifact 3 is
@@ -50,7 +51,7 @@ artifact 2 is `tpc_kernel_lib/src/` (entry points + glue) → the same `build/`;
 face.
 
 The sizes on this container: device ELF **14,480 bytes** (`0x3890`) from a 22-character working directory,
-glue library **28,832 bytes**, torch extension **10,959,536 bytes**. **MEASURED** — §9.3's build paste.
+glue library **28,832 bytes**, torch extension **10,959,536 bytes**. **MEASURED** — {numref}`sec-tpc-clang-and-the-objcopy-i-binary-embed`'s build paste.
 
 > **Two of those three sizes are not reproducible: they move with the checkout path.** The device ELF embeds
 > its own `-cc1` command line, which carries the absolute working directory twice —
@@ -71,7 +72,7 @@ glue library **28,832 bytes**, torch extension **10,959,536 bytes**. **MEASURED*
 > `InstantiateTpcKernel`, `GetShapeInference` — and those are the only functions Synapse calls.
 > `nm -D --defined-only` returns **14** defined dynamic symbols in total: the 3 entry points, the class's
 > `GetKernelName` and `GetGcDefinitions`, its three destructor variants, its typeinfo, typeinfo name and
-> vtable, and the 3 `_binary_*` embed symbols. **MEASURED** *(§9.3.2's `nm` for the embed's three; the rest
+> vtable, and the 3 `_binary_*` embed symbols. **MEASURED** *({numref}`sec-the-embed-and-the-symbol-name-trap`'s `nm` for the embed's three; the rest
 > are C++ artifacts of the one class, not callable by Synapse)*. Synapse `dlopen`s it, asks for its GUID
 > list, and calls `InstantiateTpcKernel` per node.
 > **There is no symbol per kernel: one library holds many kernels**, and the example's entry points are a
@@ -79,12 +80,14 @@ glue library **28,832 bytes**, torch extension **10,959,536 bytes**. **MEASURED*
 
 ---
 
-## 9.2 The device side, annotated from the vendored kernel
+(sec-the-device-side-annotated-from-the-vendored-kernel)=
+## The device side, annotated from the vendored kernel
 
 The kernel is 83 lines. This section walks it against what `tpc-clang` emits, because the correspondence
 between the two is the thing that has to be learned once.
 
-### 9.2.1 The signature, and what a `tensor` argument becomes
+(sec-the-signature-and-what-a-tensor-argument-becomes)=
+### The signature, and what a `tensor` argument becomes
 
 ```c
 void main(tensor input, tensor output)
@@ -104,10 +107,11 @@ name tensor **`0x0`**, stores name tensor **`0x1`**, which is the argument order
 	}
 ```
 
-**MEASURED** *(listing, lines 95–133 of the 238-line `-S` output; the command is §9.3's with `-c` replaced
+**MEASURED** *(listing, lines 95–133 of the 238-line `-S` output; the command is {numref}`sec-tpc-clang-and-the-objcopy-i-binary-embed`'s with `-c` replaced
 by `-S`)*.
 
-### 9.2.2 The index space: `int5`, offset and size
+(sec-the-index-space-int5-offset-and-size)=
+### The index space: `int5`, offset and size
 
 ```c
 const int5 indexSpaceStart = get_index_space_offset();
@@ -130,17 +134,18 @@ listing shows both the read and the arithmetic:
 **MEASURED** *(listing, lines 27–39)*. `%I0` is the slice's **offset** and `%I1` its **size**, in
 index-space units. The `shl.i32 … 0x6` is ×64 — `VECTOR_SIZE` for `f32`, i.e. the source's
 `indexSpaceStart[depth] * depthStep` (`add1_fwd_f32_gaudi2.c:24–26`) folded to a shift. **That 64 is the same
-64 as [§4.3.1](04-execution-model.md)'s lane count**: one index-space step on dim 0 is one whole 256-byte
+64 as {numref}`sec-one-register-256-bytes-one-native-lane-width-per-element-siz`'s lane count**: one index-space step on dim 0 is one whole 256-byte
 register.
 
 **`int5` is the five dims, and the kernel names them:** `depth = 0`, `width = 1`, `height = 2`,
 `batch = 3`, `fifthDim = 4` (`:12–16`). The five loops are nested in that order and each carries
 `#pragma loop_taken`, which tells the compiler the trip count is unknown but the loop matters — without it
 `-O2` may treat a zero-trip loop as dead. **Why the point, not the byte, is the unit is
-[§4.2.9](04-execution-model.md)'s result**; what matters *here* is that the number of points is decided by the
+{numref}`sec-how-long-does-a-node-take-the-index-space-is-the-work-divisi`'s result**; what matters *here* is that the number of points is decided by the
 **glue**, not by the kernel.
 
-### 9.2.3 The steps: what one index-space unit means per dimension
+(sec-the-steps-what-one-index-space-unit-means-per-dimension)=
+### The steps: what one index-space unit means per dimension
 
 ```c
 const int depthStep = VECTOR_SIZE;   // 64 floats
@@ -149,16 +154,17 @@ const int heightStep = 1;  const int batchStep = 1;  const int fifthDimStep = 1;
 ```
 
 (`:24–46`.) The steps are the *kernel's half* of a contract whose other half is the glue's
-`TensorAccessPattern` `a` field (§9.4.3): `depthStep = 64` must match `mapping[0].a = 64`, `widthStep = 4`
+`TensorAccessPattern` `a` field ({numref}`sec-the-access-pattern-is-the-other-half-of-the-contract`): `depthStep = 64` must match `mapping[0].a = 64`, `widthStep = 4`
 must match `mapping[1].a = 4`. **They agree because the same two constants are written twice**, once in C on
 the device side and once in C++ on the host side, with nothing checking that they match — the most likely
 silent bug in a kernel of this shape.
 
 For a `1024 × 1024` `f32` tensor the grid is `[ceil(1024/64), ceil(1024/4), 1, 1, 1] = [16, 256, 1, 1, 1]`,
 i.e. **4,096 points** of 4 × 64 = 256 floats each. **INFERRED** from the two constants and the shape, and
-consistent with §9.4.4's trace: 24 TPCs at 4,096/24 = 170.7 points per TPC.
+consistent with {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`'s trace: 24 TPCs at 4,096/24 = 170.7 points per TPC.
 
-### 9.2.4 The body, and the four-instruction unrolled group
+(sec-the-body-and-the-four-instruction-unrolled-group)=
+### The body, and the four-instruction unrolled group
 
 ```c
 const VECTOR one = v_mov_s((SCALAR)1.0);      // :50
@@ -186,19 +192,21 @@ register, inside a three-instruction bundle:
 The loop is unrolled by four, so the inner body is four load/add/store triples in a tight bundle group with a
 `loop %S10, %S6, 4, <, .LBB0_9` back-edge. **MEASURED** *(listing, lines 42–46, 115, 123–156)*. The unroll
 does **not** reduce the bundle count per element — the add is one vector instruction either way, and
-[§4.3.5](04-execution-model.md) measures a bigger `unroll` as a **loss**. It gives the load/store slots
-something to overlap ([§4.1.2](04-execution-model.md)); it saves no vector ops.
+{numref}`sec-structuring-independent-work-goes-inside-the-body` measures a bigger `unroll` as a **loss**. It gives the load/store slots
+something to overlap ({numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`); it saves no vector ops.
 
 **The whole kernel is 96 bundles**, by both methods: the default listing's brace groups, and the line count
 of `-mllvm --tpc-asm-format=2`. **MEASURED.** *(The two do **not** agree on the per-slot count — 82 non-NOP
-lines against 94 — so no slot count is quoted. §4.1.1 says why the default listing's line count is the wrong
-thing to count; §4.5 gives the instrument.)*
+lines against 94 — so no slot count is quoted. {numref}`sec-intra-instruction-is-a-4-slot-vliw-bundle` says why the default listing's line count is the wrong
+thing to count; {numref}`sec-how-to-verify-any-of-this-yourself` gives the instrument.)*
 
 ---
 
-## 9.3 `tpc-clang` and the `objcopy -I binary` embed
+(sec-tpc-clang-and-the-objcopy-i-binary-embed)=
+## `tpc-clang` and the `objcopy -I binary` embed
 
-### 9.3.1 The compiler
+(sec-the-compiler)=
+### The compiler
 
 ```
 $ tpc-clang --version
@@ -209,7 +217,7 @@ InstalledDir: /usr/bin
 ```
 
 **MEASURED.** The compile is one line and a **plain shell invocation** — there is no CMake, Make or ninja
-step for the TPC stage on this stack, the same finding as [§4.2.4](04-execution-model.md):
+step for the TPC stage on this stack, the same finding as {numref}`sec-the-win-on-the-shipped-kernel-and-where-the-flag-goes`:
 
 ```sh
 tpc-clang -Wall -Werror -march=gaudi2 -O2 \
@@ -228,7 +236,8 @@ tpc-clang -Wall -Werror -march=gaudi2 -O2 \
 > `tpc_kernel_lib/kernels/include/kernel_config.h`, licence header intact: 92 lines of `#define` per dtype —
 > `VECTOR_SIZE 64`, `typedef float SCALAR`, `v_mov_s(a) → v_f32_mov_b(a)`.
 
-### 9.3.2 The embed, and the symbol-name trap
+(sec-the-embed-and-the-symbol-name-trap)=
+### The embed, and the symbol-name trap
 
 The TPC ELF is not *loaded*; it is **copied into the glue library as bytes** and handed to Synapse at
 instantiation. `objcopy -I binary` turns any file into an object with three symbols derived from the **input
@@ -257,20 +266,21 @@ whole reason the copy exists**: the glue declares `_binary___add1_fwd_f32_gaudi2
 — at `gaudi2_src/add1_fwd_f32_gaudi2.cpp:13–14`.
 
 (`_binary_…_o_size` is the input file's length, so it is not an independent measurement of the ELF size —
-it is the same number `stat` gives, and it moves with the checkout path for the reason in §9.1.)
+it is the same number `stat` gives, and it moves with the checkout path for the reason in {numref}`sec-the-two-artifacts-you-must-produce`.)
 
 > ⚠ **Embed the file under its own name and the link still succeeds.** Measured: `objcopy` on
 > `add1_fwd_f32_gaudi2.o` mints `_binary_add1_fwd_f32_gaudi2_o_start` (**two** underscores), and
 > `g++ -shared` links the glue against it with **exit 0** — a shared library may carry undefined symbols.
 > The `.so`'s dynamic table then contains `U _binary___add1_fwd_f32_gaudi2_o_start`, and the failure appears
-> only at run time, as §9.5.2's generic graph-compile error. **The linker will not catch this.** Check with
+> only at run time, as {numref}`sec-what-a-missing-kernel-looks-like-one-error-for-every-cause`'s generic graph-compile error. **The linker will not catch this.** Check with
 > `nm -D libadd1_kernels.so | grep _binary_`: all three should be `R`, none `U`.
 
 `--rename-section .data=.rodata,…` is not required — the shorter form in upstream's README also links and
 runs — but it puts the kernel image in a read-only section, which is what it is. **MEASURED** *(both forms
 link; `objdump -h` shows `.rodata … READONLY` with it and `.data … DATA` without)*.
 
-### 9.3.3 The link, and the whole build
+(sec-the-link-and-the-whole-build)=
+### The link, and the whole build
 
 ```sh
 g++ -shared -fPIC -O2 -I/usr/lib/habanatools/include -Itpc_kernel_lib/src/gaudi2_src \
@@ -311,7 +321,7 @@ built:
 
 **MEASURED**, from a clean tree — `./build.sh` in a checkout with no `build/` directories, exit 0. The two
 `AutogradState.h` warnings are torch's own headers under `-std=c++17` and appear in every extension build on
-this stack. (The extension's byte count moves with the build path too — see §9.1.)
+this stack. (The extension's byte count moves with the build path too — see {numref}`sec-the-two-artifacts-you-must-produce`.)
 
 **Two things to notice.** The compile line's `-I` list is **torch's**, not the example's — `setup.py` names
 only `-std=c++17` and three include directories, and `cpp_extension` adds the rest. And the extension links
@@ -322,9 +332,11 @@ and the lazy-only APIs warn that they do nothing).
 
 ---
 
-## 9.4 The host side: entry points, the GUID, and how Synapse resolves a node
+(sec-the-host-side-entry-points-the-guid-and-how-synapse-resolves)=
+## The host side: entry points, the GUID, and how Synapse resolves a node
 
-### 9.4.1 Three functions, one dispatch table
+(sec-three-functions-one-dispatch-table)=
+### Three functions, one dispatch table
 
 `entry_points.cpp` exports exactly the three symbols Synapse looks for, in `extern "C"`:
 
@@ -337,9 +349,10 @@ and the lazy-only APIs warn that they do nothing).
 **The GUID string appears twice with no single source of truth**: in `GetKernelName`
 (`gaudi2_src/add1_fwd_f32_gaudi2.cpp:19`) and as the second argument to `registerUserCustomOp`
 (`hpu_custom_add1.cpp:36`). If they disagree the op registers, the library loads, and every launch fails
-with §9.5.2's generic error.
+with {numref}`sec-what-a-missing-kernel-looks-like-one-error-for-every-cause`'s generic error.
 
-### 9.4.2 What `GetGcDefinitions` decides
+(sec-what-getgcdefinitions-decides)=
+### What `GetGcDefinitions` decides
 
 It is the only substantive host function, and it does three things in order:
 
@@ -351,7 +364,8 @@ It is the only substantive host function, and it does three things in order:
 3. **Copy the ELF in** (`:117–126`), returning `GLUE_INSUFFICIENT_ELF_BUFFER` if Synapse's buffer is too
    small — and writing `elfSize` *before* the comparison, so the caller learns the size it needed.
 
-### 9.4.3 The access pattern is the other half of the contract
+(sec-the-access-pattern-is-the-other-half-of-the-contract)=
+### The access pattern is the other half of the contract
 
 ```cpp
 out_defs->inputTensorAccessPattern[0].mapping[0].a = elementsInVec;   // 64
@@ -359,12 +373,13 @@ out_defs->inputTensorAccessPattern[0].mapping[1].a = c_unrollCount;   // 4
 ```
 
 (`:76–92` for the input, `:94–111` for the output, identical.) `a` is *elements per index-space unit* —
-exactly the step the device kernel multiplies by (§9.2.3). **`a` is also a first-class performance knob**:
-[§4.2.9](04-execution-model.md) measures **5.235×** on a fixed 16 MB tensor from `a[1]` alone with the binary
+exactly the step the device kernel multiplies by ({numref}`sec-the-steps-what-one-index-space-unit-means-per-dimension`). **`a` is also a first-class performance knob**:
+{numref}`sec-how-long-does-a-node-take-the-index-space-is-the-work-divisi` measures **5.235×** on a fixed 16 MB tensor from `a[1]` alone with the binary
 unchanged, which is why it must be quoted with any throughput number and why the device and host constants
-have to move together. **Nothing in the build complains if they disagree**; §9.8's gate is what catches it.
+have to move together. **Nothing in the build complains if they disagree**; {numref}`sec-testing-bit-exact-and-a-gate-that-can-fail`'s gate is what catches it.
 
-### 9.4.4 The GUID is the device event's name — read it, do not infer it
+(sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it)=
+### The GUID is the device event's name — read it, do not infer it
 
 `check_guid_in_trace.py` runs the op five times inside `torch.profiler` and greps the exported trace:
 
@@ -390,27 +405,29 @@ load-bearing:
   not run, whatever the Python call returned.
 * **`EventName` is `1/add1_fwd_f32_gaudi2/0`**: the `1/…/0` wrapper is Synapse's, so filter on a substring.
 * **`HW event name` is `TPC_SPU_START_TO_SPU_HALT`**, the only true start→halt span on this hardware
-  ([§1.8](01-basics.md), [§2.9](02-regions.md)): the duration is a device span, not a host guess.
-* **24 distinct `tid`s per launch** — that is `tpc_working_engines`, and [§4.2.8](04-execution-model.md) says
+  ({numref}`sec-markers-and-what-a-duration-actually-means`, {numref}`sec-measurement-discipline-ten-rules-each-with-the-instance-that`): the duration is a device span, not a host guess.
+* **24 distinct `tid`s per launch** — that is `tpc_working_engines`, and {numref}`sec-how-many-tpcs-does-a-node-get-we-is-derived-not-chosen` says
   to read it rather than assume 24 (the observed set is `{4, 16, 22, 24}`). Here 24, at 4,096 points, i.e.
   170.7 points per TPC.
 * **Five launches, five distinct `recipeId`s.** With no recipe cache configured — the default here — each
   eager launch mints a new recipe. **Whether that is five recompiles or five identities over one recipe is
-  UNKNOWN**: a `recipeId` count is not a compile count, and [§2.4](02-regions.md) records a `recipeHandle`
+  UNKNOWN**: a `recipeId` count is not a compile count, and {numref}`sec-recipe-boundaries-are-placement-not-op-identity` records a `recipeHandle`
   count that varied 1–13 across runs with a stable per-step recipe count.
 
 **A cross-check that lands where the manual says it should.** 1,048,576 `f32` in and out is 8.39 MB; over
-3.799 µs that is **2.21 TB/s**, against [§4.1.2](04-execution-model.md)'s streaming floor of
+3.799 µs that is **2.21 TB/s**, against {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`'s streaming floor of
 **2.26–2.43 TB/s**. So this kernel is **memory-bound at ~92 % of the floor**, and its cost is not the
 96-bundle body at all. **MEASURED** *(span and element count; the bandwidth is arithmetic on them and the
-comparison to §4.1.2's floor is **INFERRED**)*. The example is therefore a poor vehicle for a *kernel-side*
+comparison to {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`'s floor is **INFERRED**)*. The example is therefore a poor vehicle for a *kernel-side*
 optimisation story, and a good one for a *shipping* story.
 
 ---
 
-## 9.5 `GC_KERNEL_PATH` — and the sharp edge in the recipe cache
+(sec-gckernelpath-and-the-sharp-edge-in-the-recipe-cache)=
+## `GC_KERNEL_PATH` — and the sharp edge in the recipe cache
 
-### 9.5.1 The list, and which entries are load-bearing
+(sec-the-list-and-which-entries-are-load-bearing)=
+### The list, and which entries are load-bearing
 
 `GC_KERNEL_PATH` is a **colon-separated list of `.so` files** that Synapse searches for kernel libraries.
 Three measured configurations, all with `PT_HPU_LAZY_MODE=0`, plus a control that has no custom op in it at
@@ -419,7 +436,7 @@ all:
 | `GC_KERNEL_PATH` | eager op | `torch.compile` op | `torch.compile` **plain** `x*2.0`, no custom op |
 |---|---|---|---|
 | `libadd1_kernels.so:/usr/lib/habanalabs/libtpc_kernels.so` | **works** | **works** | **works** |
-| `/usr/lib/habanalabs/libtpc_kernels.so` (ours absent) | fails — §9.5.2 | fails | **works** |
+| `/usr/lib/habanalabs/libtpc_kernels.so` (ours absent) | fails — {numref}`sec-what-a-missing-kernel-looks-like-one-error-for-every-cause` | fails | **works** |
 | `libadd1_kernels.so` (stock absent) | **works** | **fails** | **fails** |
 
 **MEASURED.** The third row is the trap, and **it is not about the op.** The stock library is not needed to
@@ -441,12 +458,13 @@ when `GC_KERNEL_PATH` names only our library, and compiles bit-exact when it nam
 is **Synapse**: the failure is `scope: SYN_RECIPE` in `recipe_manager.cpp:304`, below the bridge and above
 the hardware, and it is the recipe compiler that wants the stock library — not our kernel, and not the
 graph. **So the recipe compiler needs `libtpc_kernels.so` to compile anything on this stack, and it does not
-say so** — which also means **§9.5.2's generic `synStatus 26` is the ordinary signature of a `torch.compile`
+say so** — which also means **{numref}`sec-what-a-missing-kernel-looks-like-one-error-for-every-cause`'s generic `synStatus 26` is the ordinary signature of a `torch.compile`
 failure here, not a custom-kernel signature.** Ship the two-entry list. *(This container ships
 `GC_KERNEL_PATH=/usr/lib/habanalabs/libtpc_kernels.so` by default, which cost me a wrong conclusion once:
 **a measurement on this path must state the variable's value, not just that it was "set".**)*
 
-### 9.5.2 What a missing kernel looks like: one error for every cause
+(sec-what-a-missing-kernel-looks-like-one-error-for-every-cause)=
+### What a missing kernel looks like: one error for every cause
 
 With our library absent, the demo dies at `torch.hpu.synchronize()`:
 
@@ -457,12 +475,13 @@ failed condition: (graph == nullptr), message: Current graph is nullptr, graph n
 ```
 
 **MEASURED.** Nothing in it names a kernel, a GUID or a path — and it is **not specific to a missing
-library**: the *identical* text is produced by the embed-symbol mismatch of §9.3.2, by a GUID string that
+library**: the *identical* text is produced by the embed-symbol mismatch of {numref}`sec-the-embed-and-the-symbol-name-trap`, by a GUID string that
 disagrees between `GetKernelName` and `registerUserCustomOp`, and by any glue function returning `GLUE_*`.
 The error says **the node could not be instantiated** and nothing about why. Diagnosis order: (1) `nm -D` the
 glue library for `U _binary_*`; (2) print both GUID strings and compare; (3) only then suspect the kernel.
 
-### 9.5.3 The sharp edge: the disk cache's key is blind to your library
+(sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library)=
+### The sharp edge: the disk cache's key is blind to your library
 
 The bridge's **disk** recipe cache names every entry `<hashCode>_<libs_env_hash>_syn<version>.recipe`. The
 name looks like it keys on the *contents* of the kernel libraries plus the driver version. It does not: **the
@@ -553,7 +572,7 @@ not for the library.*
    **comma**, which is not the list separator — the comment at `:186` says *"comma separated"*. For three or
    more entries the remainder is passed to `hash64_file_content` as one path string, which fails to open and
    returns 0. That would key only the first entry's contents — except that every entry's contents hash to 0
-   already, so the bug changes nothing. **source read**, and moot for the same reason as §9.5.3's first
+   already, so the bug changes nothing. **source read**, and moot for the same reason as {numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library`'s first
    consequence.
 4. **⚠ An *enabled* disk recipe cache and a colon-separated `GC_KERNEL_PATH` are mutually exclusive.**
 
@@ -598,14 +617,14 @@ not for the library.*
    colon list — so this reads as a bridge defect, not a Synapse limit. **INFERRED** *(the chain is
    `source read` at each link and the `only reader` step is a grep of the whole bridge tree; the six-config
    matrix above is the measurement)*. Consequence: **a custom TPC kernel can have the two-entry search path,
-   or the disk recipe cache, but not both** — and since §9.6 needs `torch.compile`, the recipe cache is what
+   or the disk recipe cache, but not both** — and since {numref}`sec-exposing-it-to-pytorch` needs `torch.compile`, the recipe cache is what
    goes.
 
 #### The disk cache does populate
 
 An earlier draft of this section reported that the cache never populated here, and that even a trivial
 `x * 2.0` region failed to compile (`syn_singleton_graph.cpp:735`, `synStatus 26`) before any cache file was
-written. **That conclusion was wrong, and the cause was §9.5.1's missing stock library**, not the cache.
+written. **That conclusion was wrong, and the cause was {numref}`sec-the-list-and-which-entries-are-load-bearing`'s missing stock library**, not the cache.
 With a **single-path** `GC_KERNEL_PATH` naming `libtpc_kernels.so`, an enabled cache, and the same trivial
 region, the compile succeeds and a recipe is written:
 
@@ -616,14 +635,16 @@ $ find <cache-dir> -name '*.recipe'
 
 **MEASURED**, reproducibly, from a fresh cache directory each time. With our library as the single path and
 no stock library, the *same* region fails with `synStatus 26 … recipe_manager.cpp:304 … Can not compile
-graph` and writes nothing — which is §9.5.1's third row, not a cache problem. **So the cache works; the
+graph` and writes nothing — which is {numref}`sec-the-list-and-which-entries-are-load-bearing`'s third row, not a cache problem. **So the cache works; the
 colon list is what it cannot coexist with.**
 
 ---
 
-## 9.6 Exposing it to PyTorch
+(sec-exposing-it-to-pytorch)=
+## Exposing it to PyTorch
 
-### 9.6.1 The C++ op: four parts, none optional
+(sec-the-c-op-four-parts-none-optional)=
+### The C++ op: four parts, none optional
 
 `hpu_custom_add1.cpp` is 73 lines and is the whole PyTorch face.
 
@@ -653,16 +674,17 @@ TORCH_LIBRARY_IMPL(custom_op, HPU, m)  { m.impl("custom_add1", custom_add1); }
 TORCH_LIBRARY_IMPL(custom_op, Meta, m) { m.impl("custom_add1", custom_add1_meta); }
 ```
 
-> **The namespace is `custom_op`, and that is not cosmetic.** [§2.4](02-regions.md) measures that a node in
+> **The namespace is `custom_op`, and that is not cosmetic.** {numref}`sec-recipe-boundaries-are-placement-not-op-identity` measures that a node in
 > the **`custom_op` namespace short-circuits the shared-layer validator** and is placed `hpu_cluster`
 > **regardless** of what the validator would say — which is what makes it co-schedulable with MME and DMA in
 > one submission. A new namespace (the `kchain` mistake) buys isolation and pays for it with the overlap.
-> **That is §9.7's subject; it is why the `TORCH_LIBRARY` line matters more than the kernel body.**
+> **That is {numref}`sec-the-performance-fact-that-matters-most-and-it-is-not-in-this`'s subject; it is why the `TORCH_LIBRARY` line matters more than the kernel body.**
 
 The Meta implementation (`:64–66`) returns `input_a.new_empty(...)` so a tracing pass can run the op with no
 device present: **measured, without it the op cannot be traced**.
 
-### 9.6.2 Loading, and the `nn.Module` wrapper
+(sec-loading-and-the-nn-module-wrapper)=
+### Loading, and the `nn.Module` wrapper
 
 `custom_add1.py` finds the built extension by glob and loads it (`custom_add1.py:12–16`):
 `torch.ops.load_library(<path>)`,
@@ -672,7 +694,8 @@ is not needed; and **the import has a side effect**, so `import custom_add1` is 
 `torch.ops.custom_op.custom_add1` exist. Import it before anything that references the op. The `nn.Module`
 wrapper (`:19–27`) is three lines that call the op.
 
-### 9.6.3 Under `torch.compile` — measured, and the trap in the measurement
+(sec-under-torch-compile-measured-and-the-trap-in-the-measurement)=
+### Under `torch.compile` — measured, and the trap in the measurement
 
 ```
   eager              op                  OK equal=True
@@ -685,44 +708,47 @@ wrapper (`:19–27`) is three lines that call the op.
 compiled region runs bit-exactly.
 
 > ⚠ **The same three arms, with `GC_KERNEL_PATH` set to our library alone, read `OK / FAIL / FAIL`** — and
-> that is not an op defect. The cause is §9.5.1's missing stock library, and the control arm is what proves
+> that is not an op defect. The cause is {numref}`sec-the-list-and-which-entries-are-load-bearing`'s missing stock library, and the control arm is what proves
 > it: it contains no custom op at all, and it fails too. I first wrote this triple down the wrong way round
 > (`FAIL / FAIL / OK`) before checking the control's environment. Three lessons, and the third is the one that
 > cost the most: **a control must run in the same environment as the arm it controls**; **the first `FAIL`
 > you see is a hypothesis**; and **once a compiled graph has failed in a process, a later compiled graph in
 > the same process fails too**, so an in-process control reports the wrong thing. Hence the
-> subprocess-per-arm structure. Run the arms against all three `GC_KERNEL_PATH` settings in §9.5.1's table
+> subprocess-per-arm structure. Run the arms against all three `GC_KERNEL_PATH` settings in {numref}`sec-the-list-and-which-entries-are-load-bearing`'s table
 > before believing any of them: with our library alone the eager arm still passes, which is exactly what
 > makes "the op is broken" a tempting and wrong reading.
 
 ---
 
-## 9.7 The performance fact that matters most — and it is not in this chapter
+(sec-the-performance-fact-that-matters-most-and-it-is-not-in-this)=
+## The performance fact that matters most — and it is not in this chapter
 
 A hand-written kernel's *shipping* win is not its instruction count. It is whether it lands in the same
 Synapse submission as the engines around it — **placement**, which is decided by **namespace**:
 
-* [§2.3](02-regions.md) — "customness" is not the discriminator. Two custom ops with the same registration
+* {numref}`sec-customness-is-not-the-discriminator-and-this-trap-is-worth-a` — "customness" is not the discriminator. Two custom ops with the same registration
   API differ only in submission count (1.00 vs 2.00 `Launch`/step), and `CROSS` goes 0.2217 → 0.0000.
-* [§2.4](02-regions.md) — the mechanism: `shared_layer.py:273` returns
+* {numref}`sec-recipe-boundaries-are-placement-not-op-identity` — the mechanism: `shared_layer.py:273` returns
   `True, "Graph support for user's CustomOp"` for any node whose `target.namespace == "custom_op"`, **before**
   the shared-layer validator is consulted. So `custom_op::*` is placed `hpu_cluster` regardless, joins the
-  clusterable run, and lands in the same recipe as the GEMM. §2.4's engineering recipe (register in the
+  clusterable run, and lands in the same recipe as the GEMM. {numref}`sec-recipe-boundaries-are-placement-not-op-identity`'s engineering recipe (register in the
   **existing** library, keep the body edge-free, duration-match, then **verify placement with a
   `PRE_PARTITIONER` pass that prints `node.meta["placement"]`**) is the procedure.
 
 **None of that is re-derived here, and nothing in this chapter verifies it.** What this chapter adds is that
 the example's `TORCH_LIBRARY(custom_op, m)` line is where the namespace is chosen — not the kernel body.
 
-> **Placement is not overlap.** Whether a clustered node *overlaps* is [§2.2](02-regions.md)'s four-condition
+> **Placement is not overlap.** Whether a clustered node *overlaps* is {numref}`sec-the-four-condition-overlap-law`'s four-condition
 > law, and a TPC node with no second context cannot hide anything inside itself
-> ([§4.1.4](04-execution-model.md)). **Do not infer either from the namespace**; read the trace.
+> ({numref}`sec-there-is-no-fourth-level-no-wave-no-warp-no-occupancy`). **Do not infer either from the namespace**; read the trace.
 
 ---
 
-## 9.8 Testing: bit-exact, and a gate that can fail
+(sec-testing-bit-exact-and-a-gate-that-can-fail)=
+## Testing: bit-exact, and a gate that can fail
 
-### 9.8.1 The demo and the gate
+(sec-the-demo-and-the-gate)=
+### The demo and the gate
 
 `./run.sh` is the demo, then the gate. The demo's verdict line, and the gate:
 
@@ -751,9 +777,10 @@ All 64 elements equal 6.0?  True
 this container** and `pip` cannot run here (`PermissionError: [Errno 13] Permission denied: '/root'`), hence
 the framework-free gate. **MEASURED** *(both facts)*.
 
-### 9.8.2 A gate that cannot fail is decoration
+(sec-a-gate-that-cannot-fail-is-decoration)=
+### A gate that cannot fail is decoration
 
-[§6.6.3](06-fast-iteration.md)'s rule: a gate is strengthened by **a case the bug would fail**, not by more
+{numref}`sec-a-green-gate-is-evidence-about-its-case-matrix-not-about-the`'s rule: a gate is strengthened by **a case the bug would fail**, not by more
 assertions on the same inputs, and the cheap way to find one is to write the negative control first. So: same
 tree, one constant changed — `v_mov_s((SCALAR)1.0)` → `(SCALAR)2.0` at `add1_fwd_f32_gaudi2.c:50`, rebuild:
 
@@ -767,36 +794,37 @@ tree, one constant changed — `v_mov_s((SCALAR)1.0)` → `(SCALAR)2.0` at `add1
 ```
 
 exit **1**. **MEASURED.** The dtype arm still passes, because a wrong constant has nothing to do with dtype
-validation. A gate with only that arm would be decoration; this one separates the two failure classes. It still cannot tell you the kernel ran **once** (use §9.4.4's trace) or that no partial block
-wrote past the tensor's end (§9.10 item 3).
+validation. A gate with only that arm would be decoration; this one separates the two failure classes. It still cannot tell you the kernel ran **once** (use {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`'s trace) or that no partial block
+wrote past the tensor's end ({numref}`sec-what-this-chapter-leaves-unknown-4` item 3).
 
 ---
 
-## 9.9 What goes wrong
+(sec-what-goes-wrong)=
+## What goes wrong
 
 Every row is something this chapter hit or read. **Almost nothing fails loudly at the layer that caused it.**
 
 | # | cause | what you see | basis |
 |---|---|---|---|
 | 1 | kernel library not on `GC_KERNEL_PATH` | `Graph compile failed … synStatus 26 [Generic failure] … Current graph is nullptr` | MEASURED |
-| 2 | embed symbol name mismatch (§9.3.2) — **links clean** | the *same* text as row 1 | MEASURED |
+| 2 | embed symbol name mismatch ({numref}`sec-the-embed-and-the-symbol-name-trap`) — **links clean** | the *same* text as row 1 | MEASURED |
 | 3 | GUID string differs between `GetKernelName` and `registerUserCustomOp` | the *same* text again | **INFERRED** from rows 1–2 (one error for every `GLUE_*` failure); not separately built |
-| 4 | colon list + an **enabled** disk recipe cache (§9.5.3) | `FATAL ERROR … Flag GC_KERNEL_PATH: Path is not a regular file: <whole string>`, then abort, exit 134 | MEASURED |
-| 5 | stock library absent, `torch.compile` in use — **even with no custom op in the graph** (§9.5.1) | `MODULE:PT_EAGER HabanaLaunchOpPT Run returned exception … recipe_manager.cpp:304 … Can not compile graph` — blames the graph | MEASURED |
+| 4 | colon list + an **enabled** disk recipe cache ({numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library`) | `FATAL ERROR … Flag GC_KERNEL_PATH: Path is not a regular file: <whole string>`, then abort, exit 134 | MEASURED |
+| 5 | stock library absent, `torch.compile` in use — **even with no custom op in the graph** ({numref}`sec-the-list-and-which-entries-are-load-bearing`) | `MODULE:PT_EAGER HabanaLaunchOpPT Run returned exception … recipe_manager.cpp:304 … Can not compile graph` — blames the graph | MEASURED |
 | 6 | `#include "kernel_config.h"` with no `-I` | `fatal error: 'kernel_config.h' file not found` — the one loud failure | MEASURED |
 | 7 | `import pytest` without pytest | `ModuleNotFoundError: No module named 'pytest'` at import, not at test time | MEASURED |
 | 8 | `prof.export_chrome_trace(path)` | `TypeError: … takes 2 positional arguments but 3 were given` — a monkey-patch out of step with torch 2.13; use `prof.profiler.export_chrome_trace(path)` | MEASURED |
-| 9 | a wrong access that compiles cleanly | nothing — see below | [§7.4](07-sram.md), [§4.5](04-execution-model.md) |
+| 9 | a wrong access that compiles cleanly | nothing — see below | {numref}`sec-the-routes-that-do-not-work-and-one-nobody-has-tried`, {numref}`sec-how-to-verify-any-of-this-yourself` |
 
 **Row 9 is the one that matters, and it is why the listing is the ground truth.** Two instances already in
 this manual:
 
-* **[§7.4](07-sram.md) — the 32-bit pointer.** `tpc-clang -march=gaudi2` has no 64-bit integer type and
+* **{numref}`sec-the-routes-that-do-not-work-and-one-nobody-has-tried` — the 32-bit pointer.** `tpc-clang -march=gaudi2` has no 64-bit integer type and
   reports `__SIZEOF_POINTER__ 4`. Writing `*(volatile uint*)0x1000fffffd100000 = x` compiles to
   `ld_l %S0, -0x2f00000` / `st_l` — **local** memory, not global — because the high half of the address is
   discarded and the low half is a signed 32-bit offset into an 80 KiB local space. The round trip holds, at
   the wrong address, and the failure is an asynchronous engine fault later.
-* **[§4.5](04-execution-model.md) — an instruction count cannot tell a live op from a dead one.** The broken
+* **{numref}`sec-how-to-verify-any-of-this-yourself` — an instruction count cannot tell a live op from a dead one.** The broken
   and corrected LUT kernels have byte-identical instruction histograms (22 instructions per iteration, same
   mnemonics) and differ only in the `lookup_1c` **operand form**; the broken one's table load had been
   dead-code-eliminated, so it never read its input.
@@ -808,21 +836,22 @@ MMIO pair. `ld_g`/`st_g` is a global access through a tensor descriptor; `ld_l`/
 
 ---
 
-## 9.10 What this chapter leaves UNKNOWN
+(sec-what-this-chapter-leaves-unknown-4)=
+## What this chapter leaves UNKNOWN
 
 **Three questions an earlier draft carried are now answered and have left this register:** the recipe-cache
 key **cannot** change when a kernel library is rebuilt or a hashed environment variable changes — it is a
-constant per Synapse version (§9.5.3, **MEASURED** and **source read**); the disk cache **does** populate on
-this stack (§9.5.3, **MEASURED**); and the `:`/`,` split in `libs_env_hash` is inert because every content
-hash it feeds in is 0 (§9.5.3).
+constant per Synapse version ({numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library`, **MEASURED** and **source read**); the disk cache **does** populate on
+this stack ({numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library`, **MEASURED**); and the `:`/`,` split in `libs_env_hash` is inert because every content
+hash it feeds in is 0 ({numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library`).
 
 | # | UNKNOWN | status | what would settle it |
 |---|---|---|---|
-| 1 | **Whether an enabled disk recipe cache can be combined with a colon-separated `GC_KERNEL_PATH`** | **answered: no, on this stack** — exit 134, and the trigger is a bridge-side `is_file` constraint (`scripts/env_flags.yaml:43–47` → `env_flags_impl.cpp:394–396`) that contradicts the flag's own documented meaning. Whether that is a defect fixed in a later release is **UNKNOWN** | a later bridge build, or a build with `GC_KERNEL_PATH`'s constraint relaxed, then the §9.5.3 matrix re-run |
+| 1 | **Whether an enabled disk recipe cache can be combined with a colon-separated `GC_KERNEL_PATH`** | **answered: no, on this stack** — exit 134, and the trigger is a bridge-side `is_file` constraint (`scripts/env_flags.yaml:43–47` → `env_flags_impl.cpp:394–396`) that contradicts the flag's own documented meaning. Whether that is a defect fixed in a later release is **UNKNOWN** | a later bridge build, or a build with `GC_KERNEL_PATH`'s constraint relaxed, then the {numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library` matrix re-run |
 | 2 | **What MMIO `0x538` controls** — the kernel prologue's `ld_l mmio %S0, 0x538` / `or.i32 %S0, %S0, 0x1000000` / `st_l mmio 0x538, %S0` (listing lines 8–21) | **UNKNOWN** — no header, no vendor statement found; it is compiler-generated, not source-generated | a TPC ISA document, or a disassembly that names the register |
-| 3 | **Whether a partial block writes past the tensor** (§9.8.2) | **UNKNOWN** — outputs are right for 64/100/256/1000/1048576, and the glue has no tail guard; `maxSizes` was not read back | a `maxSizes` dump at a length that is not a multiple of 256, or a canary element after the tensor |
-| 4 | **Whether five `recipeId`s over five identical eager launches mean five compiles** (§9.4.4) | **UNKNOWN** — a `recipeId` count is not a compile count. Note that the disk cache does **not** help here: it is not written on the eager path at all (a gate run with the cache enabled and populated-capable wrote zero recipes), so a "populated cache" is not the instrument | a compile counter, or a lazy-mode run where a single region recipe is reused |
-| 5 | **Whether one library can hold several kernels end to end** (and whether `--rename-section .data=.rodata` matters) | **not investigated** — the entry points are a dispatch table, so the shape says yes, but this chapter built one kernel; both section forms link and run | a second kernel in the same library and namespace, then §9.4.4's trace check on both |
+| 3 | **Whether a partial block writes past the tensor** ({numref}`sec-a-gate-that-cannot-fail-is-decoration`) | **UNKNOWN** — outputs are right for 64/100/256/1000/1048576, and the glue has no tail guard; `maxSizes` was not read back | a `maxSizes` dump at a length that is not a multiple of 256, or a canary element after the tensor |
+| 4 | **Whether five `recipeId`s over five identical eager launches mean five compiles** ({numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`) | **UNKNOWN** — a `recipeId` count is not a compile count. Note that the disk cache does **not** help here: it is not written on the eager path at all (a gate run with the cache enabled and populated-capable wrote zero recipes), so a "populated cache" is not the instrument | a compile counter, or a lazy-mode run where a single region recipe is reused |
+| 5 | **Whether one library can hold several kernels end to end** (and whether `--rename-section .data=.rodata` matters) | **not investigated** — the entry points are a dispatch table, so the shape says yes, but this chapter built one kernel; both section forms link and run | a second kernel in the same library and namespace, then {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`'s trace check on both |
 
 ---
 
@@ -841,15 +870,15 @@ hash it feeds in is 0 (§9.5.3).
    An **enabled** disk recipe cache and a colon list are **mutually exclusive** (exit 134), so if you need
    `torch.compile`, the recipe cache is what goes. And do **not** expect the cache to protect you from a
    stale kernel: its key is a constant per Synapse version, so a rebuilt kernel is served the **old** recipe
-   (§9.5.3). Key your own directory per build, or set `delete_on_init`.
+   ({numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library`). Key your own directory per build, or set `delete_on_init`.
 4. **Register in the existing `custom_op` namespace**, and know that the namespace is a *placement* decision
-   made by `shared_layer.py`'s short-circuit ([§2.4](02-regions.md)) — not by anything in your kernel.
+   made by `shared_layer.py`'s short-circuit ({numref}`sec-recipe-boundaries-are-placement-not-op-identity`) — not by anything in your kernel.
    Verify placement; never infer it from the name.
 5. **The GUID is the device event's name.** `EventName` is `1/<guid>/0`, `HW event name` is
    `TPC_SPU_START_TO_SPU_HALT`, and the `tid` count is `tpc_working_engines` — read it, do not assume 24.
 6. **Gate bit-exactly, on a value that is not 0 or 1, and prove the gate fails.** A `+2.0` kernel turns four
    arms red and leaves the dtype arm green, which is what a gate with more than one arm buys you.
-7. **The error message is the least informative part of the system.** Four distinct causes in §9.9 share one
+7. **The error message is the least informative part of the system.** Four distinct causes in {numref}`sec-what-goes-wrong` share one
    text; the diagnosis order is `nm -D` the glue, compare both GUID strings, then read the listing.
 8. **The listing is the ground truth, and it is cheap**: `-S` for the code, `--tpc-asm-format=2` to count
    bundles, `grep ld_tnsr|st_tnsr` to prove the inputs are read and the outputs written, and `ld_g`/`st_g`
@@ -864,35 +893,35 @@ container, with the command given.
 
 | figure(s) | value | provenance |
 |---|---|---|
-| compiler and stack versions | `tpc-clang` 2.7.33 (clang 14.0.5); `torch` 2.13.0a0+git2469d18; driver `1.24.2-52a555d`; fw `hl-gaudi2-1.24.0-fw-62.6.2-sec-11`; 2 × `HL-225` | measured — `tpc-clang --version`, `torch.__version__`, `hl-smi -L`, §9.3.1 |
-| three artifact sizes | ELF 14,480 B (`0x3890`); glue `.so` 28,832 B; extension 10,959,536 B | measured — `./build.sh` from a clean tree, §9.3.3. **Both path-dependent**: the ELF steps by 16 B every 8 characters of cwd, §9.1 |
+| compiler and stack versions | `tpc-clang` 2.7.33 (clang 14.0.5); `torch` 2.13.0a0+git2469d18; driver `1.24.2-52a555d`; fw `hl-gaudi2-1.24.0-fw-62.6.2-sec-11`; 2 × `HL-225` | measured — `tpc-clang --version`, `torch.__version__`, `hl-smi -L`, {numref}`sec-the-compiler` |
+| three artifact sizes | ELF 14,480 B (`0x3890`); glue `.so` 28,832 B; extension 10,959,536 B | measured — `./build.sh` from a clean tree, {numref}`sec-the-link-and-the-whole-build`. **Both path-dependent**: the ELF steps by 16 B every 8 characters of cwd, {numref}`sec-the-two-artifacts-you-must-produce` |
 | exported glue symbols | **3 entry points** (14 defined dynamic symbols in total) | measured — `nm -D --defined-only`; entry points declared at `tpc_kernel_lib/src/entry_points.cpp:17,39,54`; the other 11 are the one class's methods, destructors, typeinfo and vtable, plus the 3 `_binary_*` |
-| ELF size path dependence | `-fcoverage-compilation-dir=` and `-fdebug-compilation-dir=` both carry the absolute cwd; cwd len ≤23/24–31/32–39/40–47/48–55/56–63 → ELF 14,480/14,496/14,512/14,528/14,544/14,560 B | measured — nine builds of the same source, `strings <elf>`, §9.1 |
-| kernel bundle count | **96** | measured — default `-S` listing parsed by brace groups **and** `-mllvm --tpc-asm-format=2` line count, which agree; §9.2.4 |
-| per-slot count | **not quoted** (82 vs 94 disagree) | measured — deliberately withheld, §9.2.4 |
-| `VECTOR_SIZE` for f32 | 64 | source read — `tpc_kernel_lib/kernels/include/kernel_config.h:19`; cross-ref §4.3.1 |
+| ELF size path dependence | `-fcoverage-compilation-dir=` and `-fdebug-compilation-dir=` both carry the absolute cwd; cwd len ≤23/24–31/32–39/40–47/48–55/56–63 → ELF 14,480/14,496/14,512/14,528/14,544/14,560 B | measured — nine builds of the same source, `strings <elf>`, {numref}`sec-the-two-artifacts-you-must-produce` |
+| kernel bundle count | **96** | measured — default `-S` listing parsed by brace groups **and** `-mllvm --tpc-asm-format=2` line count, which agree; {numref}`sec-the-body-and-the-four-instruction-unrolled-group` |
+| per-slot count | **not quoted** (82 vs 94 disagree) | measured — deliberately withheld, {numref}`sec-the-body-and-the-four-instruction-unrolled-group` |
+| `VECTOR_SIZE` for f32 | 64 | source read — `tpc_kernel_lib/kernels/include/kernel_config.h:19`; cross-ref {numref}`sec-one-register-256-bytes-one-native-lane-width-per-element-siz` |
 | index-space step constants | `depthStep = VECTOR_SIZE`; `widthStep = 4` | source read — `add1_fwd_f32_gaudi2.c:24,29` |
 | host-side `a` values | `elementsInVec = 64`; `c_unrollCount = 4` | source read — `gaudi2_src/add1_fwd_f32_gaudi2.cpp:28,60,78,83` |
 | `shl.i32 … 0x6` is ×64 | the `depthStep` fold | measured — listing lines 32–33; INFERRED as the fold of `:25–26` |
 | tensor ids in the listing | `0x0` load, `0x1` store | measured — listing lines 97, 101, 130 |
-| grid for 1024×1024 f32 | `[16, 256, 1, 1, 1]` = 4,096 points | INFERRED — from the two constants and the shape; consistent with §9.4.4's 24 TPCs × 170.7 points |
-| `habanatools` headers | 5 files, **no** `kernel_config.h` | measured — `ls /usr/lib/habanatools/include/`, §9.3.1 |
+| grid for 1024×1024 f32 | `[16, 256, 1, 1, 1]` = 4,096 points | INFERRED — from the two constants and the shape; consistent with {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`'s 24 TPCs × 170.7 points |
+| `habanatools` headers | 5 files, **no** `kernel_config.h` | measured — `ls /usr/lib/habanatools/include/`, {numref}`sec-the-compiler` |
 | `kernel_config.h` provenance | `HabanaAI/Habana_Custom_Kernel` @ `06e73bba`, BSD header intact | source read — the vendored file's own header, lines 1–15 |
-| embed symbol names | `_binary___add1_fwd_f32_gaudi2_o_{start,end,size}` | measured — `nm` on the embedded object, §9.3.2 |
-| the two-underscore trap | link exit 0; `U _binary___add1_fwd_f32_gaudi2_o_start` in `nm -D` | measured — §9.3.2 |
-| section with/without `--rename-section` | `.rodata … READONLY` vs `.data … DATA` | measured — `objdump -h`, §9.3.2 |
-| demo, gate, and the `+2.0` negative control | demo `True`; gate 4/4 `equal=True` + float16 refused + `PASS (0 failing arm(s))`; `+2.0` kernel 4/4 `equal=False`, dtype arm `True`, `FAIL (4 failing arm(s))`, exit 1; lengths 64/100/256/1000/1048576 all bit-exact | measured — `./run.sh` and §9.8.2's rebuilt variant |
-| trace: census, event fields, span | 120 of 524 events named by the GUID; 5 launches; 24 distinct `tid`s; 5 distinct `recipeId`s; `EventName` `1/add1_fwd_f32_gaudi2/0`; `HW event name` `TPC_SPU_START_TO_SPU_HALT`; `dataType` `float32`; `Device` `accel5`; span 3.605–3.993 µs, mean 3.799 µs | measured — `check_guid_in_trace.py`, §9.4.4 |
-| achieved bandwidth | 8.39 MB / 3.799 µs = 2.21 TB/s | arithmetic on the row above; the comparison to 2.26–2.43 TB/s is [§4.1.2](04-execution-model.md)'s floor, INFERRED |
-| `torch.compile` arms | eager OK, compiled op OK, control OK (colon list) | measured — `check_torch_compile.py`, §9.6.3 |
-| the same arms, our library alone | **OK / FAIL / FAIL** | measured — and identified as §9.5.1's missing stock library, not an op defect, §9.6.3 |
-| plain `x*2.0` region, no custom op imported | ours alone **fails** `synStatus 26 … recipe_manager.cpp:304 … Can not compile graph`; stock alone **OK equal=True**; colon list **OK equal=True** | measured — a 10-line script that never mentions `custom_add1`, §9.5.1 |
-| in-process contamination | a later compiled graph fails after the op's recipe fails | measured — §9.6.3 |
-| error texts | `synStatus 26 … Current graph is nullptr`; `Path is not a regular file: <whole string>` + abort, exit 134; `recipe_manager.cpp:304 … Can not compile graph` | measured — §9.5.2, §9.5.3, §9.5.1 |
-| colon list + **enabled** recipe cache | aborted, exit 134, for every non-empty cache path (`<dir>`, `<dir>,false,1024`, `<dir>,true,1024`, `<dir>,false,1024,false`); unset and the default `,false,1024,false` (empty path) both **work** | measured — six-configuration matrix, §9.5.3 |
+| embed symbol names | `_binary___add1_fwd_f32_gaudi2_o_{start,end,size}` | measured — `nm` on the embedded object, {numref}`sec-the-embed-and-the-symbol-name-trap` |
+| the two-underscore trap | link exit 0; `U _binary___add1_fwd_f32_gaudi2_o_start` in `nm -D` | measured — {numref}`sec-the-embed-and-the-symbol-name-trap` |
+| section with/without `--rename-section` | `.rodata … READONLY` vs `.data … DATA` | measured — `objdump -h`, {numref}`sec-the-embed-and-the-symbol-name-trap` |
+| demo, gate, and the `+2.0` negative control | demo `True`; gate 4/4 `equal=True` + float16 refused + `PASS (0 failing arm(s))`; `+2.0` kernel 4/4 `equal=False`, dtype arm `True`, `FAIL (4 failing arm(s))`, exit 1; lengths 64/100/256/1000/1048576 all bit-exact | measured — `./run.sh` and {numref}`sec-a-gate-that-cannot-fail-is-decoration`'s rebuilt variant |
+| trace: census, event fields, span | 120 of 524 events named by the GUID; 5 launches; 24 distinct `tid`s; 5 distinct `recipeId`s; `EventName` `1/add1_fwd_f32_gaudi2/0`; `HW event name` `TPC_SPU_START_TO_SPU_HALT`; `dataType` `float32`; `Device` `accel5`; span 3.605–3.993 µs, mean 3.799 µs | measured — `check_guid_in_trace.py`, {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it` |
+| achieved bandwidth | 8.39 MB / 3.799 µs = 2.21 TB/s | arithmetic on the row above; the comparison to 2.26–2.43 TB/s is {numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`'s floor, INFERRED |
+| `torch.compile` arms | eager OK, compiled op OK, control OK (colon list) | measured — `check_torch_compile.py`, {numref}`sec-under-torch-compile-measured-and-the-trap-in-the-measurement` |
+| the same arms, our library alone | **OK / FAIL / FAIL** | measured — and identified as {numref}`sec-the-list-and-which-entries-are-load-bearing`'s missing stock library, not an op defect, {numref}`sec-under-torch-compile-measured-and-the-trap-in-the-measurement` |
+| plain `x*2.0` region, no custom op imported | ours alone **fails** `synStatus 26 … recipe_manager.cpp:304 … Can not compile graph`; stock alone **OK equal=True**; colon list **OK equal=True** | measured — a 10-line script that never mentions `custom_add1`, {numref}`sec-the-list-and-which-entries-are-load-bearing` |
+| in-process contamination | a later compiled graph fails after the op's recipe fails | measured — {numref}`sec-under-torch-compile-measured-and-the-trap-in-the-measurement` |
+| error texts | `synStatus 26 … Current graph is nullptr`; `Path is not a regular file: <whole string>` + abort, exit 134; `recipe_manager.cpp:304 … Can not compile graph` | measured — {numref}`sec-what-a-missing-kernel-looks-like-one-error-for-every-cause`, {numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library`, {numref}`sec-the-list-and-which-entries-are-load-bearing` |
+| colon list + **enabled** recipe cache | aborted, exit 134, for every non-empty cache path (`<dir>`, `<dir>,false,1024`, `<dir>,true,1024`, `<dir>,false,1024,false`); unset and the default `,false,1024,false` (empty path) both **work** | measured — six-configuration matrix, {numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library` |
 | the abort's origin | `GC_KERNEL_PATH` carries `type: filepath, value: is_file` (`scripts/env_flags.yaml:43–47`) → `check_file_path` (`env_flags_impl.cpp:350`) → `std::filesystem::is_regular_file` on the whole colon string (`:394–396`) → `PT_SYNHELPER_FATAL("Flag ", …)` (`:664`); reached only via `libs_env_hash`'s `GET_ENV_FLAG_NEW(GC_KERNEL_PATH)` (`cache_version.cpp:181–183`), the bridge's only reader | source read + INFERRED (the chain is `source read`; "only reader" is a grep of the bridge tree) |
-| disk cache populates | `1058408721741903309_a16fb581eee_syn1.24.2.79e284b.recipe`, reproducibly, from a fresh directory | measured — single-path `GC_KERNEL_PATH=libtpc_kernels.so`, `PT_HPU_RECIPE_CACHE_CONFIG=<dir>,false,1024`, §9.5.3 |
-| the cache key is blind to the library | one byte appended to a 585,861,120-byte kernel library → **identical** filename; `DISABLE_TENSORS_PINNING=true` → **identical**; `x*2.0+1.0` instead of `x*2.0` → prefix `14517805940679984190`, same suffix | measured — four runs, fresh cache directory each, §9.5.3 |
+| disk cache populates | `1058408721741903309_a16fb581eee_syn1.24.2.79e284b.recipe`, reproducibly, from a fresh directory | measured — single-path `GC_KERNEL_PATH=libtpc_kernels.so`, `PT_HPU_RECIPE_CACHE_CONFIG=<dir>,false,1024`, {numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library` |
+| the cache key is blind to the library | one byte appended to a 585,861,120-byte kernel library → **identical** filename; `DISABLE_TENSORS_PINNING=true` → **identical**; `x*2.0+1.0` instead of `x*2.0` → prefix `14517805940679984190`, same suffix | measured — four runs, fresh cache directory each, {numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library` |
 | `libs_env_hash` is constant | `hash_combine(hash_combine(hash_combine(0,0),0),0)` = `0xa16fb581eee` = the observed middle field | INFERRED — arithmetic on `cache_version.cpp:178–203` with `c10::hash_combine` (`c10/util/hash.h:47–49`); matches the observed field exactly |
 | `libs_env_hash` definition | `cache_version.cpp:174`; libs `:178–179`; `GC_KERNEL_PATH` `:181`; first split `:184`; content hash `:193`; second split `:198`; tail `:203` | source read — `gaudi-pytorch-bridge` v1.24.2 |
 | `hash64_file_content` is dead | function `:100–139`; outer `size_t hashRes{0}` `:107`; shadowing inner `:123`; loop fills inner `:126`; `return hashRes` returns the outer `:138` | source read — same tag |
@@ -901,6 +930,6 @@ container, with the command given.
 | `RecipeArgumentSpec::hash_code` | `backend/kernel/hpu_habana_cache.h:201` (struct at `:69`); does **not** include `libs_env_hash` | source read — same tag |
 | `PT_HPU_RECIPE_CACHE_CONFIG` default | `",false,1024,false"` — first field empty, which disables the disk cache | source read — `scripts/env_flags.yaml:96–97`; `recipe_cache_config.cpp:41–55` |
 | recipe filename shape | `4169968267915495333_a16fb581eee_syn1.24.2.79e284b.recipe` | [experiments/README.md](experiments/README.md) rung 1 — **a different container state**, cited for shape only; the suffix is identical to the one measured here, which is the point |
-| container's default `GC_KERNEL_PATH` | `/usr/lib/habanalabs/libtpc_kernels.so` | measured — `env`, §9.5.1 |
-| `pip` and profiler failures | `PermissionError: [Errno 13] Permission denied: '/root'`; `takes 2 positional arguments but 3 were given` | measured — §9.8.1, §9.9 rows 7–8 |
-| cross-referenced, not re-measured | 32-bit pointers and `ld_l`/`st_l` vs `ld_g`/`st_g` ([§7.4](07-sram.md)); the 22 = 22 dead-LUT case and the operand rule ([§4.5](04-execution-model.md)); the `custom_op` short-circuit at `shared_layer.py:273` ([§2.4](02-regions.md)); `a` as a knob, 5.235× ([§4.2.9](04-execution-model.md)); `tpc_working_engines` ∈ {4, 16, 22, 24} ([§4.2.8](04-execution-model.md)); the 2.26–2.43 TB/s streaming floor ([§4.1.2](04-execution-model.md)) | those sections, as cited |
+| container's default `GC_KERNEL_PATH` | `/usr/lib/habanalabs/libtpc_kernels.so` | measured — `env`, {numref}`sec-the-list-and-which-entries-are-load-bearing` |
+| `pip` and profiler failures | `PermissionError: [Errno 13] Permission denied: '/root'`; `takes 2 positional arguments but 3 were given` | measured — {numref}`sec-the-demo-and-the-gate`, {numref}`sec-what-goes-wrong` rows 7–8 |
+| cross-referenced, not re-measured | 32-bit pointers and `ld_l`/`st_l` vs `ld_g`/`st_g` ({numref}`sec-the-routes-that-do-not-work-and-one-nobody-has-tried`); the 22 = 22 dead-LUT case and the operand rule ({numref}`sec-how-to-verify-any-of-this-yourself`); the `custom_op` short-circuit at `shared_layer.py:273` ({numref}`sec-recipe-boundaries-are-placement-not-op-identity`); `a` as a knob, 5.235× ({numref}`sec-how-long-does-a-node-take-the-index-space-is-the-work-divisi`); `tpc_working_engines` ∈ {4, 16, 22, 24} ({numref}`sec-how-many-tpcs-does-a-node-get-we-is-derived-not-chosen`); the 2.26–2.43 TB/s streaming floor ({numref}`sec-intra-tpc-the-alu-pipe-and-the-memory-system-overlap-a-max-n`) | those sections, as cited |
