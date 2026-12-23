@@ -815,10 +815,11 @@ scope — {numref}`Evidence %s <ev-in-place-write>`. **What this section does no
 18. Quote the wall relation **with its run set and its caveats** ({numref}`sec-the-caveats-and-they-are-the-point-of-this-section`).
 19. Check the dead-end register ({numref}`Evidence %s <sec-the-dead-end-register>`) before starting anything on the list.
 20. For a fused-expert idea, **first check whether the op reads the routed experts or all local
-    experts** — the read-set ratio is **10.7×** (6 of 64 vs all 64); against {numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s
-    materialised path, routed-only is **12.9×** and all-local collapses to **1.21×**.
+    experts** — the read-set ratio is **10.7×** (6 of 64 vs all 64); against {numref}`sec-the-materialised-traffic-model-and-why-you-must-not-trust-it`'s 44.64 GB
+    materialised path, routed-only is **12.9×** and all-local collapses to **1.21×**. *(Corrected
+    2026-10-14 — this line read `12.9× vs 1.21×`; {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free`.)*
 21. **When you fix a defect, sweep every place that *prescribes* the pattern you changed** — the
-    loader, the tests, your own notes, and the docs. Each of the three defects we found was found by
+    loader, the tests, your own notes, and the docs. In {numref}`sec-fp4-fold-the-scale-and-the-layout-becomes-free` each of the three defects was found by
     reading **a different file from the one that was wrong**, and one of them was a document telling a
     reader to paste the broken line.
 22. **When you substitute a vendor-built artifact for a reference one, assert its symbols in *both*

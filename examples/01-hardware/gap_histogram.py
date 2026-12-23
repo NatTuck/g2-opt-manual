@@ -38,10 +38,10 @@ WHAT A TRACE CANNOT TELL YOU
 ----------------------------
 * "No engine in flight" is NOT "waiting on the network". If the capture carries no NIC/HCCL
   engine rows, communication is invisible to it and the gap cannot be attributed either way.
-* Marker durations are not execution windows (see trace_engines.py, and the manual's ch.1 §1.8).
+* Marker durations are not execution windows (see trace_engines.py, and the manual's ch.8 §8.1).
   This script uses the runtime's own `HW event name` field, which is the defensible label.
 * `merged` is an OCCUPANCY, not summed work. A family's union is not what removing it frees --
-  that is its leave-one-out (manual §3.6.4).
+  that is its leave-one-out (manual §10.5.4).
 
 USAGE
 -----

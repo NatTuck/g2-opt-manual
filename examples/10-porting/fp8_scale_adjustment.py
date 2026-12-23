@@ -3,7 +3,7 @@
 
 **Status: annotated sketch. Not executed as part of the manual. No HPU was used to produce it.**
 It is written to show the *shape* of a correct wrapper and to mark the hazard precisely. Read
-chapter 3 §3.4 before using it.
+chapter 11 §11.1 before using it.
 
 WHY THIS FILE EXISTS
 --------------------
@@ -17,7 +17,7 @@ for those values.
 `float8_e4m3fnuz` is not a supported dtype on HPU at all, and the device's own encoder emits
 bias-7 codes (1.0 -> 0x38, 240 -> 0x77). `float8_e4m3fnuz` contributes exactly one useful
 number to this stack: the ceiling 240. Do not reason from the fnuz *name* — under bias 8 you
-would compute the poison set to be the OPPOSITE bytes. (Chapter 3 §3.4.1.)
+would compute the poison set to be the OPPOSITE bytes. (Chapter 11 §11.1.1.)
 
 The standard conversion multiplies fp8 weights by 0.5 and fp32 scales by 2.0. The real
 (dequantized) value is preserved while the fp8 bit pattern fits the device's range.
@@ -134,7 +134,7 @@ def wrap_weight_loader(loaded_weight: torch.Tensor) -> torch.Tensor:
         3. fp32 scales: x2.0 on the HOST tensor
 
     Doing (2) on a device tensor is the unrecoverable case. Doing (1) after (3) corrupts the
-    expert scales. See chapter 3 sections 3.4.3 and 3.4.4.
+    expert scales. See chapter 11 sections 11.1.3 and 11.1.4.
     """
     if not SCALE_ADJUSTMENT_ENABLED:
         return loaded_weight

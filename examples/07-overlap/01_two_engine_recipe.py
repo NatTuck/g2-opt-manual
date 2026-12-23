@@ -20,9 +20,9 @@ WHAT TO LOOK FOR (printed at the end)
 
 If `CROSS` comes back 0.0000, do NOT conclude "Gaudi 2 does not overlap".  Check the
 precondition line first.  An arm whose queue is empty at the moment the host stops
-issuing is INCONCLUSIVE, never a negative result (chapter 2, section 2.8).
+issuing is INCONCLUSIVE, never a negative result (chapter 7, section 7.6).
 
-WHY THE SIZES ARE WHAT THEY ARE  (chapter 2, section 2.2, condition 4)
+WHY THE SIZES ARE WHAT THEY ARE  (chapter 7, section 7.1, condition 4)
 ---------------------------------------------------------------------
 The two ops are duration-matched (~0.27 ms TPC vs ~0.20 ms MME when calibrated on
 the machine this was developed on).  A 1:8 ratio pair hides only the small op and

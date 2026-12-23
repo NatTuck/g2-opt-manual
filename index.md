@@ -26,13 +26,20 @@
 12-multi-device
 ```
 
-**Parts.** Chapters 1–6 are **Part I — Reference** (the layer stack, bottom-up: hardware → TPC →
-MME/DMA → SCAL → Synapse → PyTorch). Chapters 7–12 are **Part II — Method** (top-down: overlap →
-profiling → iteration → porting → quantization → multi-device).
+The manual has two parts.
 
-> One `:numbered:` toctree, not two. Sphinx resets its chapter counter for each numbered toctree,
-> so two toctrees would render Part II as chapters 1–6 and make every `{numref}` "Section N.M"
-> ambiguous between a Part I and a Part II page.
+- **Part I — Reference** (chapters 1–6) is the layer stack, bottom-up: hardware → TPC → MME/DMA →
+  SCAL → Synapse → PyTorch.
+- **Part II — Method** (chapters 7–12) is top-down: overlap → profiling → iteration → porting →
+  quantization → multi-device.
+
+Each chapter has an evidence file in the Evidence list below, carrying the measurements and
+provenance it cites.
+
+<!-- Maintainer note: keep ONE :numbered: toctree for the chapters. Sphinx resets its
+     chapter counter for each numbered toctree, so splitting Part I and Part II into two
+     toctrees would render Part II as chapters 1–6 and make every {numref} "Section N.M"
+     ambiguous between a Part I and a Part II page. -->
 
 ```{toctree}
 :maxdepth: 2

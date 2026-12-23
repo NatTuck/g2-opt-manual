@@ -3,7 +3,7 @@
 # Run the demo and the gate, with the environment the custom op needs.
 #
 # GC_KERNEL_PATH is a colon-separated list, and BOTH entries are load-bearing
-# (09-tpc-kernels.md §9.5, measured):
+# (02-tpc.md §2.11, measured):
 #
 #   * without our library, Synapse cannot resolve the GUID at all;
 #   * without the stock library, the *eager* path still works but every

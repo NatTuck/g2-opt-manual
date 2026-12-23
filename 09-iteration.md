@@ -244,8 +244,8 @@ Both come free from {doc}`08-profiling`'s artifacts plus the step count — no e
 
 1. **Share of the step** — `span_union / step_wall`. The share is the ceiling on what any rewrite can
    buy, and a realistic win is a fraction of it. Below a few percent, do not start.
-2. **Above the harness floor** — the span's own time against one synchronise, and ideally well above
-   it.
+2. **Above the harness floor** — the span's own time against one synchronise (~20 µs), and ideally
+   ≫1 ms.
 
 **And prefer a block that recurs.** A repeated block is a larger share *and* a more stable
 measurement than one instance of something, because per-iteration noise averages out over the

@@ -1,11 +1,11 @@
 """Check that the kernel GUID becomes a device event, and read the split off it.
 
-The question this answers is §9.4's: does Synapse resolve the torch op to the
+The question this answers is §2.10's: does Synapse resolve the torch op to the
 TPC kernel we shipped, and how would you know?  The answer is that the device
 event carries the GUID as its name, so it is readable in a trace.
 
 Also prints the per-TPC census of one launch -- how many TPCs the node got --
-which 04-execution-model.md §4.2.8 says to read rather than assume.
+which 02-tpc.md §2.2.8 says to read rather than assume.
 
 Usage:  GC_KERNEL_PATH=<...>/libadd1_kernels.so PT_HPU_LAZY_MODE=0 \
             python3 check_guid_in_trace.py

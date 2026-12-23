@@ -4,7 +4,7 @@
 **Status: annotated sketch. Not executed as part of the manual. No HPU was used to produce it.**
 It is written to show the *shape* of the routed-expert path, to mark the six stages, and to show
 where the measurement hooks go. It is deliberately small — real shapes come from the model config.
-Read chapter 3 §3.3 and §3.4 before using it.
+Read chapter 10 §10.4 and chapter 11 §11.1 before using it.
 
 WHAT THIS SKETCH IS FOR
 -----------------------
@@ -21,7 +21,7 @@ when there are **six**. The two that get forgotten — the **scale gather** and 
 
     then: fp8_gemm_v2, which is 2-D ONLY, so it runs once per expert.
 
-THE OPERAND CONTRACT (chapter 3 §3.3.4)
+THE OPERAND CONTRACT (chapter 10 §10.4.4)
 ---------------------------------------
 `hpu::fp8_gemm_v2(A, trans_A, B, trans_B, D, out_dtype, A_scale_inv, B_scale_inv, bias, accumulate)`
 requires, per expert and per weight:
@@ -119,7 +119,7 @@ def build_kexp(scales: torch.Tensor, group_bytes: int) -> torch.Tensor:
       * `float8_e8m0fnu`        -> already the scale; extract the exponent;
       * fp32                    -> the loader converted it; extract the exponent by bit shift.
 
-    NOTE (chapter 3 §3.4.4): a loader that converts e8m0 -> fp32 at load time is what forces the
+    NOTE (chapter 11 §11.1.4): a loader that converts e8m0 -> fp32 at load time is what forces the
     bitshift path here. Keeping the bytes avoids both the conversion and this stage's bitshift.
     """
     if scales.dtype == torch.uint8:
@@ -159,7 +159,7 @@ def routed_expert_stage_sketch(
     # ---- Stage 1: gather packed fp4 weights ------------------------------------------------
     # MEASURED [DSv4F]: 3,096 ops/step, 3.85 ms merged. This is a real op with real cost; it is
     # NOT free just because it is "just indexing". If your op reads the ROUTED experts only, the
-    # traffic is ~12.9x less than reading all local experts -- check this first (chapter 3 §3.4.5).
+    # traffic is ~12.9x less than reading all local experts -- check this first (chapter 11 §11.1.6).
     p = packed_w[gather_ids]
     costs.append(StageCost("1 gather packed fp4", ops_per_step=G * rows))
 
@@ -185,7 +185,7 @@ def routed_expert_stage_sketch(
     # ---- Stage 6: concatenate the two halves ----------------------------------------------
     # MEASURED [DSv4F]: 4,365 ops/step but only 0.22 ms merged.
     #
-    # !! DEAD END (chapter 3 §3.3.5) !!  "Remove the cat" is NOT an actionable lever: the graph
+    # !! DEAD END (chapter 10 §10.4.5) !!  "Remove the cat" is NOT an actionable lever: the graph
     # compiler inserts its own `concat_logical` + `memcpy_dma` for GEMM operand staging
     # regardless, so a GEMM-containing recipe contains DMA layout ops whether or not this cat
     # exists. It is kept here because it is the correct thing to WRITE, not because removing it

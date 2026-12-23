@@ -2,8 +2,7 @@
 
 `test_add1_op.py` is upstream's pytest test and is kept as upstream wrote it.
 This is the same check as a standalone program, because the gate is what has to
-run everywhere — and because a gate has to be shown to fail (see 09-tpc-kernels.md
-§9.8: a gate that cannot fail on the wrong kernel is decoration).
+run everywhere — and because a gate has to be shown to fail (see 02-tpc.md §2.14: a gate that cannot fail on the wrong kernel is decoration).
 
     GC_KERNEL_PATH=<...>/libadd1_kernels.so PT_HPU_LAZY_MODE=0 \
         python3 gate_add1.py

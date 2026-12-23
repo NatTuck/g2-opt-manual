@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""span_harness.py -- the template for a span harness (chapter 6, step 3b onward).
+"""span_harness.py -- the template for a span harness (chapter 9, step 3b onward).
 
 The pattern, in the order the chapter insists on:
 
@@ -27,7 +27,7 @@ import statistics
 import sys
 import time
 
-# Set by --require-state; read by load_capture. See chapter 6 §6.5.1.
+# Set by --require-state; read by load_capture. See chapter 9 §9.5.1.
 REQUIRE_STATE = False
 
 
@@ -47,11 +47,11 @@ def load_capture(path):
     """Captured bytes: inputs, expected outputs, and any state the span reads.
 
     If the capture is missing, stop -- a harness that invents its own inputs is measuring a
-    different computation (chapter 6 §6.5).
+    different computation (chapter 9 §9.5).
     """
     if not os.path.exists(path):
         raise SystemExit(
-            f"no capture at {path}. Run the model with SPAN_CAPTURE=1 first (chapter 6 §6.5); "
+            f"no capture at {path}. Run the model with SPAN_CAPTURE=1 first (chapter 9 §9.5); "
             "a harness with synthetic inputs is not a proxy for the span.")
     import torch
     blob = torch.load(path, map_location="hpu", weights_only=False)
@@ -65,7 +65,7 @@ def load_capture(path):
         raise SystemExit(
             f"capture {path} has no 'state', but --require-state was given. Audit the capture "
             "against the recipe's own tensor table: the persistent, section-backed buffers are "
-            "the ones you are missing (chapter 6 §6.5.1).")
+            "the ones you are missing (chapter 9 §9.5.1).")
     return blob
 
 
@@ -130,7 +130,7 @@ def device_counters():
 
     Read the backend's own metrics rather than running a profiler: this loop is meant to be fast.
     Launch/submission counts are the ones that matter -- a win from fewer launches may not transfer
-    (chapter 0), a win that removes device work does.
+    (chapter 0, the TL;DR), a win that removes device work does.
     """
     out = {}
     try:
@@ -178,7 +178,7 @@ def main(argv):
           f"p90 {sorted(times)[int(len(times) * 0.9)]:.3f}   (n={len(times)})")
     print(f"counters {json.dumps(device_counters())[:300]}")
     print("\nNext: compare recipe count / node mix / op counts against the in-situ dump "
-          "(chapter 6 §6.7). A harness that does not match is measuring itself.")
+          "(chapter 9 §9.7). A harness that does not match is measuring itself.")
     if args.json_out:
         with open(args.json_out, "w") as fh:
             json.dump({"span": args.span, "median_ms": med, "times_ms": times,

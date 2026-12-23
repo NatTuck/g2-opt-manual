@@ -2,7 +2,7 @@
 #
 # Build the add1 TPC kernel example from a clean checkout.
 #
-# Produces two artifacts, in this order (see 09-tpc-kernels.md §9.1):
+# Produces two artifacts, in this order (see 02-tpc.md §2.7):
 #   1. tpc_kernel_lib/build/libadd1_kernels.so   -- device ELF + host glue
 #   2. build/lib.linux-x86_64-*/hpu_custom_add1.*.so -- the PyTorch extension
 #
@@ -36,7 +36,7 @@ echo "== 2/4  embed the ELF as a binary object"
 # src/gaudi2_src/add1_fwd_f32_gaudi2.cpp declares
 #     _binary___add1_fwd_f32_gaudi2_o_start
 # which is what objcopy mints for an input called "__add1_fwd_f32_gaudi2.o".
-# Hence the copy to the double-underscore name. See 09-tpc-kernels.md §9.3.
+# Hence the copy to the double-underscore name. See 02-tpc.md §2.9.
 cp "$out/add1_fwd_f32_gaudi2.o" "$out/__add1_fwd_f32_gaudi2.o"
 (
     cd "$out"

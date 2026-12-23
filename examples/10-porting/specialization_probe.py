@@ -2,7 +2,7 @@
 """Example: a specialization / graph-count probe for a ported model.
 
 **Status: annotated sketch. Not executed as part of the manual. No HPU was used to produce it.**
-Read chapter 3 §3.5 before using it. Some API surfaces below are version-dependent — where that
+Read chapter 6 §6.2 before using it. Some API surfaces below are version-dependent — where that
 is so it is marked `VERIFY`.
 
 WHY THIS FILE EXISTS

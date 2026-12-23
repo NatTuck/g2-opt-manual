@@ -472,7 +472,7 @@ The driver's total is **928 MiB** larger than Synapse's (firmware and driver res
 never sees and you can never allocate). Synapse's is **481 MiB** larger than torch's (the program
 windows, carved out at device acquire). The **768 MiB** is a *usage* figure, not a fourth total — it is
 the idle baseline this manual already publishes ({numref}`sec-memory`, `01-hardware.md:164`: *"an idle
-baseline of ~768 MiB. **MEASURED**"*) — and it is **not** something to subtract on top of the 481 MiB.
+baseline of ~768 MiB"*; the **MEASURED** tag is on the evidence line, `evidence/01-hardware.md:133`) — and it is **not** something to subtract on top of the 481 MiB.
 
 The window figures come from the runtime itself, printed once at device acquire with
 `LOG_LEVEL_SYN_PROG_DWNLD=0` (**MEASURED**):

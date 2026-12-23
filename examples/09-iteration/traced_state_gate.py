@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The correctness gate for a span that reads state — manual §6.6.2.
+"""The correctness gate for a span that reads state — manual §9.6.2.
 
 Runs on CPU. No HPU and no device required: dynamo is a host-side tracer, so every
 result here reproduces on any machine with torch installed.

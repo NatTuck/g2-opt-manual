@@ -131,7 +131,7 @@ def main(iterations: int = 20, warmup: int = 5) -> int:
     # ONE workaround, required on this build (torch 2.13 / Habana 1.24.2): torch's own export
     # passes a metadata argument the Habana shim does not accept, so call the wrapped profiler's
     # method directly. (A second suspected defect -- needing the output file to pre-exist -- was
-    # tested four times and did NOT reproduce; see 05-profiling.md §5.7.1.)
+    # tested four times and did NOT reproduce; see 08-profiling.md §8.5.)
     prof.profiler.export_chrome_trace(raw)
     with open(raw, "rb") as src, gzip.open(raw + ".gz", "wb") as dst_gz:
         shutil.copyfileobj(src, dst_gz)
