@@ -39,6 +39,31 @@ taken from the toolchain's default location and each can be overridden: `TPC_CLA
 ./run.sh
 ```
 
+## The CPU-only compiler checks: `lane_probe.c`
+
+Not everything in this directory needs a device. [`lane_probe.c`](lane_probe.c) is a ~20-line kernel
+that exercises three compiler facts the chapter states — the lane id, the `SW_L0CS` load cache
+hint, and the `kernel_config` prologue — and [`run_lane_probe.sh`](run_lane_probe.sh) compiles it
+with `tpc-clang -march=gaudi2 -O2 -S` and greps the listing for each:
+
+```sh
+./run_lane_probe.sh
+```
+
+```
+  OK   lane id          READ %V0, V_LANE_ID_32
+  OK   SW_L0CS hint     ld_tnsr l0cs %V1, 0x0, %I2
+  OK   kernel_config    0x538
+  OK   MAX_SLM 16384
+  OK   MAX_VLM 81920
+  OK   V_LANE_ID_32
+```
+
+It needs only `tpc-clang` (no device), and it is the in-tree proof for the lane-id, cache-hint,
+local-memory and `kernel_config` statements in the chapter. The listing it greps is generated in a
+temp dir and deleted on exit.
+
+
 which is the demo and then the test:
 
 ```sh

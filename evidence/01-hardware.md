@@ -21,13 +21,18 @@ The engine counts across the corpus, the compiler's own HAL numbering, the event
 traces whose device events carry *different* device labels use the *identical* tid block. That is
 why the windows are reliable, and it is also why they are not a property of "device 0".
 
-**The compiler's own HAL agrees with these counts, in its own numbering.** `Gaudi2HalReader::getNumMmeEnginesOnDcore()`
-returns **1**, so four DCOREs give **4 MME engines** — the same number as the tid windows and the
-driver's `GAUDI2_NUM_MME`. Two neighbouring getters read differently and must not be confused with it:
-`getNumMmeEngines()` and `getNumMmeCoresPerEngine()` both return **2**, i.e. two *cores per engine*
-(eight cores in total), and `getNumTpcEnginesOnDcore()` returns **6** (⇒ 24 TPCs). **So "4 MME" is an
-engine count and "8" would be a core count** — and a claim of "24 MME cores" is the TPC count leaking
-into the MME row. **source read** (shipped 1.24.2 `libSynapse.so`).
+**The compiler's own HAL agrees with these counts, in its own numbering.**
+`Gaudi2HalReader::getNumMmeEnginesOnDcore()` returns **1**, so four DCOREs give **4 MME sites**.
+The "4 MME" is the tid count, not an engine count. `Gaudi2HalReader::getNumMmeEngines()` returns **2** and
+`getNumMmeCoresPerEngine()` returns **2**, i.e. **2 engines × 2 cores = 4 MME cores**; the trace
+shows **4 MME tids**, one per core, and `getNumMmeEnginesWithSlaves()` returns
+`getNumMmeEngines() * 2 = 4` (the two engines plus their two slaves). `getNumMmeEnginesOnDcore()`
+returns **1**, so four DCOREs give **4** MME sites — and the SCAL config lists the two MME engines
+by name (`DCORE0_MME_0`, `DCORE2_MME_0`). `getNumTpcEnginesOnDcore()` returns **6** (⇒ 24 TPCs).
+**So "4 MME" is a count of cores/tids and of engine sites; the engine count is 2** — and a claim of
+"24 MME cores" is the TPC count leaking into the MME row. The vendor block diagram's "2×MME" is
+therefore right about the engines, while the tid windows (4) are right about the cores.
+**source read** (shipped 1.24.2 `libSynapse.so`; the 1.16 `hal.h:65-66,90` gives the same constants).
 
 **MEASURED** — every device event also carries Synapse's own engine label in
 `args["HW event name"]`. Coverage is **98.85 %**, and it agrees with the tid windows on **100 %**

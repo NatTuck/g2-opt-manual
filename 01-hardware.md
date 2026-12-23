@@ -37,14 +37,18 @@ namespace is **per worker process, not per device**: two traces whose device eve
 it is also why they are not a property of "device 0". **Measurements:**
 {numref}`Evidence %s <ev-the-three-engines>`.
 
-**The compiler's own HAL agrees with these counts, in its own numbering.**
-`Gaudi2HalReader::getNumMmeEnginesOnDcore()` returns **1**, so four DCOREs give **4 MME engines** —
-the same number as the tid windows and the driver's `GAUDI2_NUM_MME`. Two neighbouring getters read
-differently and must not be confused with it: `getNumMmeEngines()` and `getNumMmeCoresPerEngine()`
-both return **2**, i.e. two *cores per engine* (eight cores in total), and
-`getNumTpcEnginesOnDcore()` returns **6** (⇒ 24 TPCs). **So "4 MME" is an engine count and "8"
-would be a core count** — and a claim of "24 MME cores" is the TPC count leaking into the MME row.
-(Read out of the shipped 1.24.2 `libSynapse.so`; {numref}`Evidence %s <ev-the-three-engines>`.)
+**The compiler's own HAL agrees with these counts, in its own numbering — and the "4 MME" is the
+tid count, not an engine count.** `Gaudi2HalReader::getNumMmeEngines()` returns **2** and
+`getNumMmeCoresPerEngine()` returns **2**, i.e. **2 engines × 2 cores = 4 MME cores**; the trace
+shows **4 MME tids**, one per core, and `getNumMmeEnginesWithSlaves()` returns
+`getNumMmeEngines() * 2 = 4` (the two engines plus their two slaves). `getNumMmeEnginesOnDcore()`
+returns **1**, so four DCOREs give **4** MME sites — and the SCAL config lists the two MME engines
+by name (`DCORE0_MME_0`, `DCORE2_MME_0`). `getNumTpcEnginesOnDcore()` returns **6** (⇒ 24 TPCs).
+**So "4 MME" is a count of cores/tids and of engine sites; the engine count is 2** — and a claim of
+"24 MME cores" is the TPC count leaking into the MME row. The vendor block diagram's "2×MME" is
+therefore right about the engines, while the tid windows (4) are right about the cores. (Read out of
+the shipped 1.24.2 `libSynapse.so`; the 1.16 `hal.h:65-66,90` gives the same constants;
+{numref}`Evidence %s <ev-the-three-engines>`.)
 
 Every device event also carries Synapse's own engine label in `args["HW event name"]`, and it
 agrees with the tid windows on **all** device work. The events with no label are exactly the host
@@ -149,7 +153,7 @@ graph. ({doc}`07-overlap` develops what this does to concurrency.)
 |---|---|---|
 | **HBM2E** | **96 GiB per HPU** | per card |
 | **SRAM** | **48 MiB** (Gaudi 2) | on-die, **shared** — compiler-scheduled slicing of MME operands |
-| **TPC local memory** | **1 KB scalar + 80 KB vector** | **per TPC core, private** |
+| **TPC local memory** | **16 KiB scalar + 80 KiB vector** (the compiler's own `MAX_SLM 16384`, `MAX_VLM 81920`) | **per TPC core, private** |
 | **TPC instruction cache** | **64 KiB** | **per TPC core, private** |
 | **TPC data cache** | **32 lines**; the line size is the 128 B alignment attribute, so **4 KiB if so** | **per TPC core, private** |
 | **L1 / L2 data cache** | — | **there is none between HBM and SRAM** |
@@ -197,6 +201,13 @@ engine counts.)* **Provenance:** {numref}`Evidence %s <ev-memory>`.
 - **Source (public, checkable):** the vendor's TPC user guide —
   `https://docs.habana.ai/en/latest/TPC/TPC_User_Guide/Processor_Architectural_Overview.html`
 
+**The compiler's own macros disagree with the vendor's scalar figure, and the compiler is the
+one that allocates.** `tpc-clang -march=gaudi2 -dM -E` defines **`MAX_SLM 16384`** (16 KiB scalar
+local memory) and **`MAX_VLM 81920`** (80 KiB vector local memory). The "16 KB with special
+functions" regime is the `small_vlm` **descriptor bit** (`tpc_non_tensor_descriptor_regs.h`,
+bit 0 of `kernel_config`), not a separate macro. **The scalar figure is 16 KiB, not 1 KB** —
+`examples/02-tpc/run_lane_probe.sh` runs the `-dM` and prints both macros (CPU-only).
+
 > ### ⚠ Do not conflate the SRAM with the TPC local memory
 >
 > They are different levels, with different sizes, different owners and different lifetimes. A
@@ -206,7 +217,7 @@ engine counts.)* **Provenance:** {numref}`Evidence %s <ev-memory>`.
 > |---|---|---|
 > | **scope** | one on-die pool, **shared** by every engine | **private to one TPC core** (24 cores ⇒ ~1.92 MB aggregate, but **not addressable across cores**) |
 > | **who schedules it** | the **compiler** — MME/DMA staging, SRAM slicing | the **kernel programmer**, explicitly |
-> | **size** | 48 MiB | 1 KB + 80 KB **per core** |
+> | **size** | 48 MiB | 16 KiB + 80 KiB **per core** |
 > | **is it a cache?** | no | no |
 > | **visible how** | `"allocation": "SRAM"` in the recipe dump | only from inside a TPC kernel |
 >
@@ -681,7 +692,10 @@ The base and size are also in the public driver:
 the budget. The 2 KiB SCAL reservation (`SCAL_RESERVED_SRAM_SIZE_H6 = 0x800`) is **inside** the
 HAL's SRAM size rather than subtracted again — the measured budget identity in
 {numref}`sec-the-budget-is-the-device-s-size-minus-a-graph-dependent-rese` has no term for it,
-which is how this was caught. In practice **the graph compiler places the first tensor it puts in
+which is how this was caught. **It is also conditional:** the SCAL config's
+`tpc_barrier_in_sram` (default `true`) makes `scal_get_sram_size()` subtract the 0x800; setting
+it `false` returns the full `sramSize` ({numref}`sec-scal-the-handle-and-the-config-file`,
+{numref}`Evidence %s <ev-scal-config>`). In practice **the graph compiler places the first tensor it puts in
 SRAM at `SRAM_BASE + 0x80000`** (512 KiB), stable across unrelated graphs. **An address scan that
 finds values at exactly `SRAM_BASE + 0x80000` has found a real placement, not a coincidence**; an
 audit that reports "SRAM is in use" from one such hit alone has not distinguished a placed operand
@@ -689,16 +703,18 @@ from this fixed first-allocation offset.
 **Measurements:** {numref}`Evidence %s <ev-sram-aperture>`.
 
 **One pool, many clients.** `NUM_OF_DCORES = 4`, `NUM_OF_TPC_PER_DCORE = 6` → **24 TPCs**;
-`NUM_OF_MME_PER_DCORE = 1`, `GAUDI2_NUM_MME = 4` → **4 MMEs**; one central SRAM. So SRAM is a
+`NUM_OF_MME_PER_DCORE = 1` × 4 DCOREs → **4 MME sites** (2 MME engines × 2 cores; see
+{numref}`sec-the-three-engines`); one central SRAM. So SRAM is a
 **28-client contended resource** — there is no per-TPC and no per-MME SRAM. Any claim that a tensor
 "is in SRAM" is therefore a claim about a contended pool, and the useful measurement is a contention
 curve, not a single peak number.
 
-> **The vendor block diagram is wrong about the MME count** — it labels the right-hand block
-> "2×MME", while the driver headers give **4** and a trace shows **4 MME tids** ({numref}`sec-the-three-engines`). The same
-> diagram is right about the 6 HBM stacks and the single central 48 MB SRAM. **A vendor block diagram
-> can carry a wrong engine count while being right about everything else** — confirm a load-bearing
-> layout fact against a header constant before building on it.
+> **The vendor block diagram's "2×MME" is right about the engines, not wrong** — the HAL has
+> `numMmeEngines = 2` and `numMmeCoresPerEngine = 2`, so the **4 MME tids** a trace shows are the
+> four **cores** of two engines ({numref}`sec-the-three-engines`). The same diagram is right about
+> the 6 HBM stacks and the single central 48 MB SRAM. The caution still holds: a layout fact this
+> load-bearing should be confirmed against a header constant — and here the header confirms the
+> diagram's engine count, not the tid count.
 
 **On bandwidth, and the negative it leaves.** HBM spec is **2.45 TB/s**; **2.147 TB/s** is the
 achieved rate (87.6 % of spec), not a second envelope — {numref}`sec-bandwidth-and-the-size-each-figure-is-valid-at`'s framing is correct and this chapter does
@@ -905,7 +921,7 @@ ld_l  %S1, -0x2f00000
 
 `-0x2f00000` is the signed 32-bit reading of `0xFD100000` — the low half of the address.
 `0x1000ffff` was **silently discarded**, and the emitted ops are **local-memory**, not global.
-Because TPC local memory is 1 KiB scalar + 80 KiB vector, the offset **aliases**
+Because TPC local memory is 16 KiB scalar + 80 KiB vector, the offset **aliases**
 (`0xFD100000 mod 0x20000 == 0` → local offset 0, the kernel's own scalar state). **The round trip
 genuinely holds — at the wrong address.** In the run behind this section the readback returned a
 value a *previous process* had left there, so the probe reported success. It then faulted the engine

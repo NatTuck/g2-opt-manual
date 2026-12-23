@@ -657,6 +657,11 @@ runs `memcpyToMapped` → patch → **`pdmaDownload`** (mapped host → HBM, by 
 `scalEnqueue` (`src/runtime/scal/common/recipe_launcher/recipe_launcher.cpp`; that file is one of the
 80 the patched tree modifies, so no clean line number can be quoted for it).
 
+**This is the graph path's cost.** A direct-SCAL plan is pre-uploaded and only patched
+(`mme_diff` / `flush_patches_fence63` — {doc}`04-scal`), so its per-launch cost is a few patched
+bytes, not a program download. The two paths are different regimes; do not read this paragraph as a
+hardware limit.
+
 **The destination is a rotating ring, not a cache.** `ArcHbmMemMgr` and `HbmGlblMemMgr` derive from
 `NBuffAllocator`, which splits a fixed window into `NUM_BUFF` chunks and hands out the next one,
 returning *"an offset and the long-sync-object to wait for"*; `prepareForDownload` then waits on that
@@ -757,6 +762,10 @@ two candidate 1.16 terms — {numref}`Evidence %s <ev-memory-budget>`.
 > **Do not subtract a per-recipe term.** If HBM is filling up as the graph count grows, the recipes are
 > not what is filling it — look at persistent/const sections, the workspace being sized by the largest
 > recipe, or tensors retained by the host-side cache.
+
+**This rule is about the *graph* path.** A direct-SCAL plan is the different regime: its device-side
+code lives in a fixed `hbm_shared` code pool (85 MiB cap, with eviction hysteresis), so on that path
+a plan count *does* fill a device pool ({doc}`04-scal`). The rule above stands for Synapse recipes.
 
 (sec-what-does-grow-measured)=
 ### What *does* grow, measured

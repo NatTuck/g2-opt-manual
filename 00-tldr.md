@@ -88,7 +88,9 @@ launches, op counts and recipes fixed and change only device time.
 
 ## Non-negotiables — the obvious slowdowns
 
-- **All device work must be graph-compiled**, warmed at the exact shapes it will see, with **zero
+- **All device work must be graph-compiled** (on the PyTorch path — {doc}`04-scal` is the direct
+  alternative: pre-built command buffers submitted below the graph compiler), warmed at the exact
+  shapes it will see, with **zero
   compiles after warmup** (count `compileGraph` events — the Synapse level, not dynamo's). A rising
   specialization count in steady state is cache-limit thrash; a count growing with steps is a per-call
   recompile. Track standing metrics on every change: specialization count, submissions, syncs, wall,
@@ -288,7 +290,10 @@ span.**
 **You cannot place a tensor in SRAM from your own code — placement is the graph compiler's decision.**
 `synDeviceMalloc` at an SRAM address returns `synSuccess` and hands back DRAM; a TPC kernel has 32-bit
 pointers, so a hardcoded 64-bit address compiles to a *local-memory* access that appears to work and can
-fault the card asynchronously; `AuxTensor.sramAlloc` is a dead field.
+fault the card asynchronously; `AuxTensor.sramAlloc` is a dead field. **The claim is scoped to the
+Synapse graph API.** At the SCAL/descriptor level SRAM is just an address: a direct-SCAL plan passes
+`rt_.sram_base()` as an MME operand or TPC tensor base ({doc}`04-scal`). A third route, not a
+refutation of the graph-API rule.
 
 - **Eligibility is graph structure, not requests**: a tensor needs a *real compute producer* (a view does
   not qualify; one elementwise pass does), and construction decides — a single `bmm` gets its tile sliced

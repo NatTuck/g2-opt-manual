@@ -227,6 +227,14 @@ a measured failure mode. What a wrap does to a waiting monitor, and whether the 
 counters clear of it, is **UNKNOWN**. *(A `long_sob` mode exists in the same register and was not
 investigated.)*
 
+**The credit encoding is a separate bit.** `DCORE0_SYNC_MNGR_OBJS_SOB_OBJ_INC_MASK` is
+`0x80000000` and `LONG_SOB_MASK` is `0x1000000` — a direct-SCAL plan writes **`0x80000001`** to an
+SOB to add one credit (the top bit is the increment flag, the low bits the value). That is the
+same 15-bit counter, with the increment bit above it ({doc}`04-scal`
+{numref}`sec-scal-synchronisation-the-sob-monitor-budget`; the masks are vendored at
+`examples/04-scal/headers/hl-thunk/dcore0_sync_mngr_objs_masks.h` and printed by
+`examples/04-scal/02_packets_layout.cpp`).
+
 **The dependency is computed from byte ranges, so it is per (consumer, *overlapping byte-range*) and
 resolved to a producer activation** — not per node, and not per tensor. The consequence to carry is
 that **partial consumption is real, and the compiler arranges it.** In one observed recipe a TPC node
