@@ -1,0 +1,4 @@
+# The manual's Sphinx build, pinned so CI and local builds agree.
+# Python 3.12 is required (Sphinx 9).
+sphinx==9.1.1
+myst-parser==5.2.1

@@ -6,3 +6,6 @@ scratch/
 *.log
 __pycache__/
 .nest
+
+# Sphinx build output
+_build/

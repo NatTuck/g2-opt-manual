@@ -1,3 +1,5 @@
+# Aaron hardware model notes
+
 ## Engines & clocks
 
 | Item | Value | Tag |
