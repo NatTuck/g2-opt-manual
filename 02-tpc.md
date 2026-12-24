@@ -126,7 +126,12 @@ compiler's own macros are `V_LANE_ID_32 read_lane_id_4b_b()`, `V_LANE_ID_16 read
 `V_LANE_ID_8 read_lane_id_1b_b()`, and the listing shows `READ %V0, V_LANE_ID_32`. See
 [`examples/02-tpc/lane_probe.c`](examples/02-tpc/lane_probe.c) — compile it with
 [`run_lane_probe.sh`](examples/02-tpc/run_lane_probe.sh) and it greps the `-S` listing for that
-line. **Evidence:** {numref}`Evidence %s <ev-lane-id>`.
+line. **It also runs on a device:** [`examples/02-tpc/lane_id_kernel.c`](examples/02-tpc/lane_id_kernel.c)
+stores `read_lane_id_4b_b()` lane by lane into a 64-element output tensor, and
+[`lane_device.cpp`](examples/02-tpc/lane_device.cpp) launches it directly through SCAL (no graph
+compiler) and checks `out[i] == i` for all 64 lanes — run it with
+[`run_lane_device.sh`](examples/02-tpc/run_lane_device.sh). **Evidence:**
+{numref}`Evidence %s <ev-lane-id>`.
 
 **A per-load cache hint does exist — `SW_L0CS`.** Loads take a hint operand; `v_*_ld_tnsr_b(c,
 t, SW_L0CS)` emits `ld_tnsr l0cs`, and the direct path's 181 kernels use it 1312 times.

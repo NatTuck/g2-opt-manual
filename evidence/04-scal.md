@@ -6,9 +6,12 @@ cites. Every number in the main chapter has a pointer here.
 
 **What this chapter is.** A *reference* chapter seeded from the direct-SCAL survey
 ([`notes/gaudirun-scout-report.md`](../notes/gaudirun-scout-report.md)) and the GaudiRun project
-it surveys. Everything here is a **source read** or a **header decode** — a read out of a named
-file, not a measurement on our hardware. The direct-SCAL survey's experiments are **not run**
-and are recorded in {numref}`Evidence %s <ev-scal-unknown>`.
+it surveys. Most of it is a **source read** or a **header decode** — a read out of a named file.
+A first set of on-device probes has since been run on a real Gaudi 2 (2026-12-24, Synapse 1.24.1,
+module 6): the device probe, the minimal ring submission, and a direct-SCAL TPC launch — which
+**answered three of the survey's 23 experiments** (#5 anchor, #10 the 2 KiB SRAM reservation, #20
+the SOB credit). The remaining experiments are still **not run** and are recorded in
+{numref}`Evidence %s <ev-scal-unknown>`.
 
 **Provenance policy for this file.** Source reads into the GaudiRun runtime cite
 `NatTuck/GaudiRun` at commit **`29d84a0`** (public, Apache-2.0). Source reads into the Synapse
@@ -70,9 +73,32 @@ that is because the reservation is *inside* the HAL's SRAM size by default, and 
 turn it off. The two facts are consistent: the reservation exists when `tpc_barrier_in_sram` is
 true, and is 0 when it is false.
 
-**The inspectable proof.** `examples/04-scal/03_scal_config.cpp` reads `scal-g2m.json` and
+**Measured on device (2026-12-24, Synapse 1.24.1, module 6).** `examples/04-scal/05_scal_device_info.cpp`
+(CPU-only `03_scal_config.cpp`'s on-device sibling) reports, with `SCAL_CONFIG_FILE_PATH` pointing at
+the vendored `scal-g2m.json` (`tpc_barrier_in_sram=false`):
+
+| what | measured |
+|---|---|
+| `synDeviceGetInfoV2` `sramBase` / `sramSize` | `0x1000fffffd000000` / `0x3000000` (48 MiB) |
+| `dramSize` | `0x17bdffef20` (94 GiB) |
+| `tpcEnabledMask` | `0xffffff` (24 TPCs) |
+| `scal_get_sram_size()` with `tpc_barrier_in_sram=false` | `0x3000000` (= `info.sramSize`) |
+| `scal_get_sram_size()` with the default (`true`) | `0x2fff800` (= `info.sramSize` − 2 KiB) |
+| pools: `host_shared` / `hbm_shared` / `hbm_binary` | 128 / 256 / 32 MiB total |
+| `mme_attention_sos` | size 256, baseIdx 335, smIndex 2, smBase `0x1000007ffc500000` |
+| `mme_attention_monitors` | size 1424, baseIdx 621, smIndex 2 |
+| `mme_attention0` stream | index 15, `submission_alignment` 1, `command_alignment` 256 |
+| `mme_attention_fence0` | sm 2, `so_index` 334, `isr_enabled` false |
+
+The 2 KiB delta is **measured**: the same device returns `0x3000000` with the vendored config and
+`0x2fff800` with `tpc_barrier_in_sram` true (or unset), confirming the source-read formula above.
+**`scal_stream_get_info` returns −1 before `scal_stream_set_commands_buffer`** — the alignment
+fields are only valid after the buffer is set (matches the comment in the vendored `scal.h`).
+
+The inspectable proof. `examples/04-scal/03_scal_config.cpp` reads `scal-g2m.json` and
 prints `tpc_barrier_in_sram = false`, the pool sizes, the stream sets, and the `enable_isr`
-count. Run it: `./examples/04-scal/run.sh`.
+count. Run it: `./examples/04-scal/run.sh`. The device-side probe is `05_scal_device_info.cpp`,
+run by `./examples/04-scal/run_device.sh` (and by `tools/run_examples.sh`).
 
 ---
 
@@ -88,6 +114,13 @@ count. Run it: `./examples/04-scal/run.sh`.
 | the ring buffer | allocated from `host_shared` | `src/direct_mme.cpp:725-731` |
 | submit | `scal_stream_submit(stream, pi & (kOwnRing - 1), sub_align)` | `src/direct_mme_internal.hpp:600` |
 | overflow | throws (`pi - run_start + pad + bytes > kOwnBudget`) | `src/direct_mme_internal.hpp:488` |
+
+**MEASURED on device (2026-12-24, Synapse 1.24.1, module 6).** `examples/04-scal/06_ring_submit.cpp`
+builds the two-instruction ring (NOP + `LBW_WRITE` of `0x80000001` to the host fence SOB
+`smBaseAddr + so_index*4 = 0x1000007ffc500538`), submits 256 bytes (`cmd_align` 256, `sub_align` 1)
+with `scal_stream_submit`, and waits: `scal_stream_submit -> 0`, `scal_host_fence_counter_wait -> 0`,
+and the host fence counter advances **0 → 1**. This closes the survey's #20 ("does the `0x80000001`
+SOB write add 1 credit as read?") — **answered: yes**.
 
 The handle and the pool lookups (`src/direct_mme.cpp:714-723`): `scal_get_handle_from_fd`,
 `scal_get_stream_handle_by_name(scal, "mme_attention0", &stream)`,
@@ -332,7 +365,16 @@ fence 3 (`fence_reg(fence3_addr, id) = fence3_addr − (3−id)×0x14`), fence 6
 (ev-scal-anchor)=
 ## The anchor requirement — source read
 
-**source read** — `NatTuck/GaudiRun` @ `29d84a0`, `src/graph.cpp:356-378` (`run_direct_anchor`):
+**MEASURED (2026-12-24, Synapse 1.24.1, module 6): the anchor IS required.** `examples/02-tpc/lane_device.cpp`
+is a direct-SCAL TPC dispatch (no graph compile). **With** the anchor graph it works: the fence
+fires and the kernel's output reads back correct. **Without** it (`noanchor`) the direct dispatch
+**does not signal the fence** (`scal_host_fence_counter_wait` times out, rc −2) and the device
+reports a **critical error that requires a restart** ("Synapse detected a device critical error
+that requires a restart"); the output readback then fails and the process aborts. The survey's #5
+("skip the anchor and see what fails") is **answered**: what fails is the direct TPC dispatch's
+completion signal, and the device errors out.
+
+**Source read** — `NatTuck/GaudiRun` @ `29d84a0`, `src/graph.cpp:356-378` (`run_direct_anchor`):
 it compiles and runs one tiny Synapse graph with a `gemm` node and a TPC node (`add_fwd_bf16`),
 with the comment "so both MME and TPC engines initialize their ARC static recipe state before
 Direct execution". It is called from every application before direct execution
@@ -376,12 +418,12 @@ chapters are also listed there.
 | 2 | Does `irf_32bit_compatibility = 0` lift the 2 GiB single-tensor ceiling? | **UNKNOWN** — the bit and `isIRF44ModeSupported = true` are read | a TPC kernel with a >2 GiB tensor in IRF44 mode |
 | 3 | Do two TPC kernels overlap on disjoint TPC partitions? | **UNKNOWN at the descriptor level** — `direct_mme_emit.cpp:888-891` says idle TPCs skip `tpc_cmd`/`eng_barrier` so partitioned kernels run in parallel; that is a source comment, not a measurement | a direct plan with two `add_tpc_grid` calls (`tpc_start=0,tpcs=12` and `tpc_start=12,tpcs=12`) and measure union vs sum |
 | 4 | What is the host launch overhead of a direct plan vs a one-node recipe? | **UNKNOWN** — the survey proposes the measurement | measure both |
-| 5 | Is `run_direct_anchor` strictly required? | **UNKNOWN** — every app calls it, but the failure without it is not recorded | skip the anchor and see what fails |
+| 5 | Is `run_direct_anchor` strictly required? | **ANSWERED — YES** (MEASURED 2026-12-24): without the anchor the direct TPC dispatch never signals the fence and the device reports a critical error; with it the fence fires and output is correct ({numref}`Evidence %s <ev-scal-anchor>`) | done |
 | 6 | What is the tick profiler's overhead? | **UNKNOWN** — a project claim of `< 1%`, not measured here | enable it on a direct plan and compare against `prof=0` |
 | 7 | What is the SOB/monitor ceiling of a plan? | **UNKNOWN** — the budget (254 SOBs, 112 MME monitors, 1413 TPC monitors) is read; the ceiling is not measured | build a plan with N stages and find where `prepare()` throws |
 | 8 | What does a monitor wait cost vs a fence? | **UNKNOWN** | measure |
 | 9 | What does `SW_L0CS` buy on a streaming load? | **UNKNOWN** — the hint exists and is used pervasively (1312 occurrences at `29d84a0`); its effect is not measured here | same kernel with and without `SW_L0CS` |
-| 10 | Does `tpc_barrier_in_sram: false` actually return the 2 KiB? | **UNKNOWN** — the 1.16 source computes `sram_size − (tpcBarrierInSram ? 0x800 : 0)`; not measured on 1.24.2 | set it false and read `scal_get_sram_size` / `synDeviceGetInfoV2` sramSize |
+| 10 | Does `tpc_barrier_in_sram: false` actually return the 2 KiB? | **ANSWERED — YES** (MEASURED 2026-12-24): `scal_get_sram_size()` is `0x3000000` with the vendored config (`false`) and `0x2fff800` with the default (`true`), a 2 KiB delta ({numref}`Evidence %s <ev-scal-config>`) | done |
 | 11 | What is the `hbm_shared` code-pool ceiling vs plan count? | **UNKNOWN** — the 85 MiB cap and hysteresis (84 MiB trigger / 78 MiB target) are read from `include/g2m/phase4a_control_laws.hpp:180-182` | measure `code_pool_used_bytes` vs plan count |
 | 12 | Does dual-MME balanced work eliminate straggler skew? | **UNKNOWN** — the survey cites `docs/architecture.md:77-79` (-94.3 % max-of-8 skew), not measured here | a dual-MME balanced GEMM vs a single-MME one |
 | 13 | What does `OUTER_LOOP` batching save vs N descriptors? | **UNKNOWN** | an OUTER_LOOP batched GEMM vs N separate descriptors |
@@ -391,7 +433,7 @@ chapters are also listed there.
 | 17 | What does HCL LongSO chaining save in host round-trip? | **UNKNOWN** | measure |
 | 18 | What does a `DirectDynMmeSet` device-chain stage save in code_pool? | **UNKNOWN** | measure |
 | 19 | What is the max plan size that fits the 64 KiB ring? | **UNKNOWN** | measure |
-| 20 | Does the `0x80000001` SOB write add 1 credit as read? | **UNKNOWN** — the mask decode is a header read | read the SOB value after a signal |
+| 20 | Does the `0x80000001` SOB write add 1 credit as read? | **ANSWERED — YES** (MEASURED 2026-12-24): a hand-built ring with `LBW_WRITE 0x80000001` to the host fence SOB advances the host fence counter 0 → 1 ({numref}`Evidence %s <ev-scal-ring>`) | done |
 | 21 | Does a >2 GiB tensor work with IRF44? | **UNKNOWN** | see #2 |
 | 22 | What does `num_valid_srfs = 32` cost vs fewer? | **UNKNOWN** | measure |
 | 23 | Does the `tpc_cmd = 0xa` (vs 0xf) cache-invalidate default matter? | **UNKNOWN** | measure |

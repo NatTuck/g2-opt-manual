@@ -123,6 +123,13 @@ within a TPC, ROIs within a node, nodes within a recipe — executes **one work 
   the listing).
 - `SW_L0CS` / `SW_L0CD` are `0x1 << 5` and `SW_EV_HINT` is `0x1 << 6` (the compiler's preprocessor
   output).
+- **MEASURED on device (2026-12-24, Synapse 1.24.1, module 6):** `examples/02-tpc/lane_id_kernel.c`
+  stores `read_lane_id_4b_b()` lane by lane into a 64-element i32 tensor, and
+  `examples/02-tpc/lane_device.cpp` launches it **directly through SCAL** (no graph compiler, no
+  glue library, no GUID) via `run_lane_device.sh`. The output reads back **`out[i] == i` for all 64
+  lanes** — the lane id is 0..63 in a 64-lane f32/i32 vector register, verified on hardware, not
+  only inferred from the listing. (The same launch also confirms the anchor requirement and the
+  direct-SCAL TPC path — see {doc}`/evidence/04-scal` {numref}`Evidence %s <ev-scal-anchor>`.)
 
 **How pervasive the two features are** — counts re-derived at `NatTuck/GaudiRun` @ `29d84a0`
 (`rg` over `tpc/kernels/`, 181 kernel `.c` files):

@@ -5,9 +5,11 @@ command ring, the raw descriptor formats, the sync-object budget, and the routes
 graph compiler.
 
 **Evidence:** {doc}`evidence/04-scal` carries the source reads, provenance tables, and the
-UNKNOWN register this chapter cites. Runnable examples for every claim here are in
-[`examples/04-scal/`](examples/04-scal/README.md) (CPU-only) and
-[`examples/02-tpc/`](examples/02-tpc/README.md) (`lane_probe.c`, CPU-only compile).
+UNKNOWN register this chapter cites. Runnable examples are in
+[`examples/04-scal/`](examples/04-scal/README.md) (four CPU-only programs plus two on-device
+probes) and [`examples/02-tpc/`](examples/02-tpc/README.md) (`lane_probe.c` CPU-only, and
+`lane_device.cpp` an on-device direct-SCAL TPC launch). `tools/run_examples.sh` runs a selection
+of them and checks the results.
 
 Synapse is the layer the manual usually talks to: graphs, recipes, `synLaunch`. **SCAL is the
 layer underneath it** — the library that owns the command rings, the memory pools, the
@@ -16,10 +18,13 @@ Synapse recipe is one client of SCAL; a *direct-SCAL* program is another, and it
 write when you want to submit pre-built command buffers to the engines yourself and skip the
 graph compiler on the hot path.
 
-> **Scope.** Everything below is the *interface*. The 23 experiments a direct-SCAL survey
-> proposes (what `kernel_config` costs, whether TPC partitions overlap, what the tick profiler
-> costs) have **not been run** and are recorded in {numref}`Evidence %s <ev-scal-unknown>`.
-> Do not read an interface fact as a measured performance claim.
+> **Scope.** Most of what follows is the *interface*, documented from source reads and header
+> decodes. A few probes have been run on a real Gaudi 2 — the device probe, a minimal ring
+> submission, and a direct-SCAL TPC launch — and they answered three of the survey's experiments
+> (the anchor, the 2 KiB SRAM reservation, the SOB credit); the rest of the 23 proposed
+> experiments (what `kernel_config` costs, whether TPC partitions overlap, what the tick profiler
+> costs) are still unrun and recorded in {numref}`Evidence %s <ev-scal-unknown>`. Do not read an
+> interface fact as a measured performance claim.
 
 ---
 
@@ -68,7 +73,10 @@ This is the mechanism behind the "2 KiB inside the HAL's SRAM size" note in
 turn it off. **Source reads and the config diff:** {numref}`Evidence %s <ev-scal-config>`.
 
 **Measurements:** the pool sizes, the stream sets and the `enable_isr` count as the config
-reader prints them — {numref}`Evidence %s <ev-scal-config>`.
+reader prints them, and the on-device probe's numbers — {numref}`Evidence %s <ev-scal-config>`.
+The device probe [`05_scal_device_info.cpp`](examples/04-scal/05_scal_device_info.cpp) reads
+`sramBase`/`sramSize`, `scal_get_sram_size()`, the pools, the SOB/monitor pools, a stream's
+alignment and the host fence counter from a live device and checks them against this chapter.
 
 ---
 
@@ -99,6 +107,9 @@ A missing pool or a missing stream is a startup error, not a runtime one. **Sour
 {numref}`Evidence %s <ev-scal-ring>`.
 
 **Measurements:** the ring size, the budget and the submit call — {numref}`Evidence %s <ev-scal-ring>`.
+The on-device demo [`06_ring_submit.cpp`](examples/04-scal/06_ring_submit.cpp) builds a two-instruction
+ring (a `NOP` and an `LBW_WRITE` of `0x80000001` to the host fence SOB), submits it, and waits for
+the host fence counter to advance from 0 to 1 — a complete direct-SCAL round trip with no graph.
 
 ---
 
@@ -171,6 +182,13 @@ misconfigure. The kernel's entry point is the ELF's own `.text`, and the scalar 
 in the descriptor's SRF registers (`num_valid_srfs`). **Source reads:**
 {numref}`Evidence %s <ev-scal-elf>`.
 
+**A worked direct-TPC launch.** [`examples/02-tpc/lane_device.cpp`](examples/02-tpc/lane_device.cpp)
+does the whole path on a device: it uploads the `.text` of
+[`lane_id_kernel.c`](examples/02-tpc/lane_id_kernel.c) into `hbm_binary`, builds a `Gaudi2TpcDesc`,
+writes the descriptor into a per-TPC QMAN program, dispatches the ECB list on the `mme_attention0`
+stream, waits on the host fence, and checks that the kernel's output is `out[i] == i` for all 64
+lanes (the lane id). Run it with [`examples/02-tpc/run_lane_device.sh`](examples/02-tpc/run_lane_device.sh).
+
 ---
 
 (sec-scal-synchronisation-the-sob-monitor-budget)=
@@ -191,7 +209,8 @@ the vendored
 [`dcore0_sync_mngr_objs_masks.h`](examples/04-scal/headers/hl-thunk/dcore0_sync_mngr_objs_masks.h):
 `SOB_OBJ_VAL_MASK = 0x7fff`, `SOB_OBJ_INC_MASK = 0x80000000`, `SOB_OBJ_LONG_SOB_MASK =
 0x1000000`. **Writing `0x80000001` to an SOB adds one credit** — the top bit is the increment
-flag, the low bits the amount. `02_packets_layout.cpp` prints the decode.
+flag, the low bits the amount. `02_packets_layout.cpp` prints the decode, and the ring demo
+(`06_ring_submit.cpp`) uses exactly that write to advance a host fence counter 0 → 1 on a device.
 
 **The pools are shared, and a hand-built plan must audit itself.** The three failure classes are
 pool overflow, under-credited waits (a wait whose producers cannot produce the target) and the
@@ -234,8 +253,10 @@ run_direct_anchor(dev, stream):   // one tiny Synapse graph
 
 The comment in the source says it is there so both engines initialise their **ARC static
 recipe state** before direct execution. Every application in the direct path calls it before
-its first plan. Whether it is strictly required — and what fails without it — is an open
-experiment ({numref}`Evidence %s <ev-scal-anchor>`). The manual's graph-compile rule
+its first plan. **It is required**: the direct-TPC demo
+([`lane_device.cpp`](examples/02-tpc/lane_device.cpp)) works with the anchor and fails without
+it — the direct dispatch never signals the fence and the device reports a critical error
+({numref}`Evidence %s <ev-scal-anchor>`). The manual's graph-compile rule
 ({doc}`00-tldr`) is scoped to the PyTorch path; at the SCAL level, pre-built command buffers are
 the alternative, and this anchor is the one graph they still need.
 
@@ -260,9 +281,11 @@ below 1 % — a claim that has **not** been independently measured here
 (sec-scal-what-this-chapter-does-not-establish)=
 ## What this chapter does not establish
 
-This is an **interface** chapter. Every number above is a source read or a header decode, not a
-measurement on our hardware, and the direct-SCAL survey's 23 proposed experiments — the cost of
-`kernel_config`, whether disjoint TPC partitions overlap, the anchor's necessity, the tick
+This is an **interface** chapter. Most numbers above are a source read or a header decode, not a
+measurement on our hardware. A first set of on-device probes (the device probe, the ring
+submission, the direct-TPC lane-id launch) have since answered three of the direct-SCAL survey's
+23 proposed experiments — the anchor's necessity, the 2 KiB SRAM reservation, and the SOB credit.
+The rest — the cost of `kernel_config`, whether disjoint TPC partitions overlap, the tick
 profiler's overhead, the sync-manager ceiling — are **not run**. The full register, with what
 would settle each, is {numref}`Evidence %s <ev-scal-unknown>`.
 

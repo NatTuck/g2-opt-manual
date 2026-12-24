@@ -63,6 +63,23 @@ It needs only `tpc-clang` (no device), and it is the in-tree proof for the lane-
 local-memory and `kernel_config` statements in the chapter. The listing it greps is generated in a
 temp dir and deleted on exit.
 
+## The ON-DEVICE direct-SCAL lane-id launch: `lane_device.cpp`
+
+[`lane_id_kernel.c`](lane_id_kernel.c) stores `read_lane_id_4b_b()` lane by lane into a 64-element
+i32 tensor (`out[i] = i`). [`lane_device.cpp`](lane_device.cpp) launches it **directly through
+SCAL** — no graph compiler, no glue library, no GUID — by uploading the kernel's `.text` into
+`hbm_binary`, building a `Gaudi2TpcDesc`, dispatching an ECB list on the `mme_attention0` stream,
+waiting on the host fence, and checking `out[i] == i` for all 64 lanes. It also runs the tiny
+anchor graph first (one `gemm` + one `add_fwd_bf16` node), which the direct path requires.
+
+```sh
+./run_lane_device.sh            # module from HABANA_VISIBLE_MODULES, else 6
+./run_lane_device.sh 7          # or pass a physical module id
+```
+
+It needs a device and `tpc-clang`; `run_lane_device.sh` builds the kernel object and the program,
+then runs it. The kernel needs the vendored SCAL/descriptor headers in `../04-scal/headers`.
+
 
 which is the demo and then the test:
 

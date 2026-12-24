@@ -3,12 +3,14 @@
 Companion code for [chapter 4](../../04-scal.md): the direct-SCAL programming model, the
 descriptor and packet formats, the resource partition, and the sync-manager budget.
 
-**Every example here runs on CPU only** — `g++ -std=c++20`, no device, no SynapseAI
-install. They are the in-tree evidence for the programming-model facts in the chapter: the
-numbers below are printed by the programs, not copied from a note.
+**Four CPU-only programs** — `g++ -std=c++20`, no device, no SynapseAI install — are the in-tree
+evidence for the programming-model facts in the chapter: the numbers below are printed by the
+programs, not copied from a note. **Two on-device probes** (`05`, `06`) reach a real device through
+SynapseAI and SCAL, and check the same facts against hardware.
 
 ```sh
-./run.sh                 # builds and runs all four
+./run.sh                 # builds and runs the four CPU-only programs
+./run_device.sh [module] # builds and runs the two on-device probes (needs a device)
 ```
 
 | file | what it shows | needs a device? |
@@ -17,6 +19,8 @@ numbers below are printed by the programs, not copied from a note.
 | [`02_packets_layout.cpp`](02_packets_layout.cpp) | QMAN packet ids and sizes; `packet_msg_long` is 16 B with `op=1` the timestamp write; the SOB masks `VAL=0x7fff`, `INC=0x80000000`, `LONG_SOB=0x1000000`, and that `0x80000001` is "+1 credit" | **no** |
 | [`03_scal_config.cpp`](03_scal_config.cpp) | reads [`headers/scal-g2m.json`](headers/scal-g2m.json): `tpc_barrier_in_sram=false` (so SCAL reserves 0 B of SRAM, not 2 KiB), the memory pools (`host_shared` 128, `hbm_shared` 256, `hbm_binary` 32), the `mme_attention` stream set, the SOB/monitor pool sizes, `enable_isr:false` on the completion queues | **no** |
 | [`04_sync_audit.cpp`](04_sync_audit.cpp) | a condensed copy of the direct-SCAL sync-manager budget auditor (from GaudiRun, Apache-2.0) on three plans: a good one, one that overflows the 254-SOB pool, one with a same-fence credit-stealing race | **no** |
+| [`05_scal_device_info.cpp`](05_scal_device_info.cpp) | opens a device, reaches SCAL through the fd, and **checks** `sramBase`/`sramSize`, `scal_get_sram_size()` (and the 2 KiB `tpc_barrier_in_sram` delta), the memory pools, `mme_attention_sos` / `mme_attention_monitors`, a stream's alignment (invalid before `set_commands_buffer`), and the host fence counter | **yes** |
+| [`06_ring_submit.cpp`](06_ring_submit.cpp) | builds a two-instruction ring (NOP + `LBW_WRITE 0x80000001` to the host fence SOB), submits it to `mme_attention0`, and **checks** the host fence counter advances 0 → 1 — a complete direct-SCAL round trip with no graph | **yes** |
 
 ## The vendored headers — provenance and licence
 

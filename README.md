@@ -116,26 +116,30 @@ narratives and the UNKNOWN / dead-end registers it cites:
 |---|---|
 | {doc}`00-tldr` | **read this first** — terms, the five facts, the measurement rule, and the rulebook for overlap, bandwidth, TPC kernels, quantization, porting, profiling, iteration, and SRAM |
 
-Example code lives in [`examples/`](examples/01-hardware/README.md), organized by chapter — **48
-files** (plus the vendored headers under `examples/04-scal/headers/`), of which **four** run CPU-only
-and have been verified end to end
-(`examples/07-overlap/03_inspect_graph_dumps.py --demo`, `examples/01-hardware/gap_histogram.py`
-including its `--selftest` control, `examples/08-profiling/attribute_chain.py`, and
-`examples/09-iteration/traced_state_gate.py` — whose `--selftest` is a gate **on** the gate: it
-asserts that it *fails* on the buggy construct), one
-(`examples/10-porting/fp8_scale_adjustment.py`) is host-only and has been run, and the **five
-CPU-only programs for chapter 4** (`examples/04-scal/run.sh` — the descriptor and packet layout
-decoders, the SCAL config inspector, the sync auditor, plus `examples/02-tpc/run_lane_probe.sh`,
-the compiler-listing check) have been run here. **The rest are
-annotated sketches** that need a device; each says so in its header — with one exception on the
-other side. **Chapter 2's example needs a device and has been run on one**: its 19 files build both
-artifacts and pass the gate on a real Gaudi 2
-({numref}`sec-testing-bit-exact-and-a-gate-that-can-fail`), and its *failing* variant is a
-measurement too ({numref}`sec-a-gate-that-cannot-fail-is-decoration`).
+Example code lives in [`examples/`](examples/01-hardware/README.md), organized by chapter — **55
+files** (plus the vendored headers under `examples/04-scal/headers/`), and a selection of them is
+run and checked by one command:
 
-Chapter 8's three programs are the exception to "annotated sketch": they were **run on a real Gaudi 2
-on 2026-10-21** and their outputs are archived, so the worked example in
-{numref}`sec-the-worked-example` is a measurement rather than a description.
+```sh
+tools/run_examples.sh                 # CPU-only + on-device checks; exits non-zero on drift
+tools/run_examples.sh --no-device     # the CPU-only checks only
+tools/run_examples.sh --module 7      # pick the physical AIP module
+```
+
+It runs seven CPU-only checks (the chapter-4 CPU programs, `examples/02-tpc/run_lane_probe.sh`, the
+`--selftest`/`--demo` controls in chapters 1, 7, 8 and 9, and `examples/10-porting/fp8_scale_adjustment.py`)
+and, when a device is present, three on-device demos: `synapse_cpp_minimal.cpp` (a GEMM graph with a
+CPU-reference check), `examples/04-scal/run_device.sh` (the SCAL device probe and the minimal ring
+submission), and `examples/02-tpc/run_lane_device.sh` (a direct-SCAL TPC lane-id kernel). Each
+program exits non-zero when its own check fails, so a red run means an example drifted. The rest are
+**annotated sketches** that need a device; each says so in its header. **Chapter 2's example also
+needs a device and has been run on one**: its 19 files build both artifacts and pass the gate on a
+real Gaudi 2 ({numref}`sec-testing-bit-exact-and-a-gate-that-can-fail`), and its *failing* variant
+is a measurement too ({numref}`sec-a-gate-that-cannot-fail-is-decoration`).
+
+Chapter 8's three programs were **run on a real Gaudi 2 on 2026-10-21** and their outputs are
+archived, so the worked example in {numref}`sec-the-worked-example` is a measurement rather than a
+description; `attribute_chain.py --selftest` is the CPU-only control.
 
 ## Timings and field reports
 
