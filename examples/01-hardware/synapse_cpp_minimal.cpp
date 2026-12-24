@@ -1,7 +1,7 @@
 // synapse_cpp_minimal.cpp -- the smallest correct SynapseAI C++ program that runs a GEMM
 // on Gaudi 2 and verifies the result.
 //
-// This file is a working program: it was built and run against Synapse 1.24.1 on a real
+// This file is a working program: it was built and run against Synapse 1.24.2 on a real
 // Gaudi 2 (module 6) as part of this manual, with the CPU reference matching bit-exactly
 // (max |C - A*B| = 0 for M=64, K=48, N=80). It is also run by the manual's test command
 // (`tools/run_examples.sh`).
@@ -46,7 +46,7 @@
         }                                                                       \
     } while (0)
 
-// The tensor-creation pattern that actually launches on Synapse 1.24.1.
+// The tensor-creation pattern that actually launches on Synapse 1.24.2.
 //
 // The older `synTensorDescriptor` + `synTensorCreate(&t, &d, sec, 0)` form compiles and the
 // graph even compiles, but `synLaunch` then fails with synStatus 30

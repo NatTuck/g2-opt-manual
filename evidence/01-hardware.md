@@ -473,7 +473,8 @@ The gotchas — the directory that must exist, the dot-directory a glob skips, t
 | **`LOG_LEVEL_ALL=2` alone** | per-recipe arc jobs naming the engines: `(for 0[TPC])`, `(for 1[MME])`, `(for 2[DMA])` — the cheapest independent confirmation | same example, second half |
 | **the SynapseAI C++ API** | build and launch a graph yourself; enumerate the recipe's launch tensors; read the GC's own node-type GUID table | [`synapse_cpp_minimal.cpp`](../examples/01-hardware/synapse_cpp_minimal.cpp) |
 
-**MEASURED on device (2026-12-24, Synapse 1.24.1, module 6): `synapse_cpp_minimal.cpp` runs and its
+**MEASURED on device (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver
+`1.24.2-52a555d`, `synDriverGetVersion` `1.24.2.79e284b` — module 6): `synapse_cpp_minimal.cpp` runs and its
 GEMM is bit-exact.** `max |C - A*B| = 0` for the non-square M=64, K=48, N=80 test (C[0,0] = 118.5),
 with the CPU reference computed in the program. Two API details the run confirmed:
 

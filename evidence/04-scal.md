@@ -7,7 +7,8 @@ cites. Every number in the main chapter has a pointer here.
 **What this chapter is.** A *reference* chapter seeded from the direct-SCAL survey
 ([`notes/gaudirun-scout-report.md`](../notes/gaudirun-scout-report.md)) and the GaudiRun project
 it surveys. Most of it is a **source read** or a **header decode** — a read out of a named file.
-A first set of on-device probes has since been run on a real Gaudi 2 (2026-12-24, Synapse 1.24.1,
+A first set of on-device probes has since been run on a real Gaudi 2 (2026-12-24, Synapse 1.24.2,
+`habanalabs-graph 1.24.2-481`, driver `1.24.2-52a555d`,
 module 6): the device probe, the minimal ring submission, and a direct-SCAL TPC launch — which
 **answered three of the survey's 23 experiments** (#5 anchor, #10 the 2 KiB SRAM reservation, #20
 the SOB credit). The remaining experiments are still **not run** and are recorded in
@@ -73,7 +74,8 @@ that is because the reservation is *inside* the HAL's SRAM size by default, and 
 turn it off. The two facts are consistent: the reservation exists when `tpc_barrier_in_sram` is
 true, and is 0 when it is false.
 
-**Measured on device (2026-12-24, Synapse 1.24.1, module 6).** `examples/04-scal/05_scal_device_info.cpp`
+**Measured on device (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver
+`1.24.2-52a555d` — module 6).** `examples/04-scal/05_scal_device_info.cpp`
 (CPU-only `03_scal_config.cpp`'s on-device sibling) reports, with `SCAL_CONFIG_FILE_PATH` pointing at
 the vendored `scal-g2m.json` (`tpc_barrier_in_sram=false`):
 
@@ -115,7 +117,8 @@ run by `./examples/04-scal/run_device.sh` (and by `tools/run_examples.sh`).
 | submit | `scal_stream_submit(stream, pi & (kOwnRing - 1), sub_align)` | `src/direct_mme_internal.hpp:600` |
 | overflow | throws (`pi - run_start + pad + bytes > kOwnBudget`) | `src/direct_mme_internal.hpp:488` |
 
-**MEASURED on device (2026-12-24, Synapse 1.24.1, module 6).** `examples/04-scal/06_ring_submit.cpp`
+**MEASURED on device (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver
+`1.24.2-52a555d` — module 6).** `examples/04-scal/06_ring_submit.cpp`
 builds the two-instruction ring (NOP + `LBW_WRITE` of `0x80000001` to the host fence SOB
 `smBaseAddr + so_index*4 = 0x1000007ffc500538`), submits 256 bytes (`cmd_align` 256, `sub_align` 1)
 with `scal_stream_submit`, and waits: `scal_stream_submit -> 0`, `scal_host_fence_counter_wait -> 0`,
@@ -365,7 +368,8 @@ fence 3 (`fence_reg(fence3_addr, id) = fence3_addr − (3−id)×0x14`), fence 6
 (ev-scal-anchor)=
 ## The anchor requirement — source read
 
-**MEASURED (2026-12-24, Synapse 1.24.1, module 6): the anchor IS required.** `examples/02-tpc/lane_device.cpp`
+**MEASURED (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver `1.24.2-52a555d` —
+module 6): the anchor IS required.** `examples/02-tpc/lane_device.cpp`
 is a direct-SCAL TPC dispatch (no graph compile). **With** the anchor graph it works: the fence
 fires and the kernel's output reads back correct. **Without** it (`noanchor`) the direct dispatch
 **does not signal the fence** (`scal_host_fence_counter_wait` times out, rc −2) and the device

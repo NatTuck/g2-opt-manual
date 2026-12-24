@@ -123,7 +123,8 @@ within a TPC, ROIs within a node, nodes within a recipe — executes **one work 
   the listing).
 - `SW_L0CS` / `SW_L0CD` are `0x1 << 5` and `SW_EV_HINT` is `0x1 << 6` (the compiler's preprocessor
   output).
-- **MEASURED on device (2026-12-24, Synapse 1.24.1, module 6):** `examples/02-tpc/lane_id_kernel.c`
+- **MEASURED on device (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver
+  `1.24.2-52a555d` — module 6):** `examples/02-tpc/lane_id_kernel.c`
   stores `read_lane_id_4b_b()` lane by lane into a 64-element i32 tensor, and
   `examples/02-tpc/lane_device.cpp` launches it **directly through SCAL** (no graph compiler, no
   glue library, no GUID) via `run_lane_device.sh`. The output reads back **`out[i] == i` for all 64

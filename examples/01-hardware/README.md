@@ -4,7 +4,7 @@ Small, illustrative programs for the hardware model in [`../../01-hardware.md`](
 
 **Status:** these are distilled from code that *was* run and verified on Gaudi 2. Where a program
 is an illustrative skeleton its row says so; **`synapse_cpp_minimal.cpp` has been re-run in this
-repository** on a real Gaudi 2 (Synapse 1.24.1, module 6) and its GEMM is bit-exact
+repository** on a real Gaudi 2 (Synapse 1.24.2, module 6) and its GEMM is bit-exact
 (`max |C - A*B| = 0`). It is one of the checks `tools/run_examples.sh` runs.
 
 | file | what it shows | needs a device? |
