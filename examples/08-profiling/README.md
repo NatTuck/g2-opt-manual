@@ -7,7 +7,7 @@ The three programs that produced chapter 8's measurements. Unlike most examples 
 | file | what it does | needs a device? |
 |---|---|---|
 | [`recipe_chain_demo.py`](recipe_chain_demo.py) | three blocks, one engine each, each its own `torch.compile` region; sets `TORCH_TRACE`, `DUMP_POST_GRAPHS` and a cold recipe cache **before importing torch** | yes |
-| [`attribute_chain.py`](attribute_chain.py) | walks a trace back to source lines: code → compile id → recipe → dump → nodes → engines, **and verifies the result** | **no** — parses an existing trace, CPU-only |
+| [`attribute_chain.py`](attribute_chain.py) | walks a trace back to source lines: code → compile id → recipe → dump → nodes → engines, **and verifies the result**; `--selftest` runs a synthetic positive/negative control (attributes a good trace, refuses an HPU-only one) | **no** — parses an existing trace, CPU-only |
 | [`metrics_probe.py`](metrics_probe.py) | reads `graph_compilation` / `recipe_cache` from the backend metrics (graph name + compile duration, per-recipe hit/miss) | yes |
 
 ## The order to read them in

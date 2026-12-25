@@ -39,6 +39,48 @@ taken from the toolchain's default location and each can be overridden: `TPC_CLA
 ./run.sh
 ```
 
+## The CPU-only compiler checks: `lane_probe.c`
+
+Not everything in this directory needs a device. [`lane_probe.c`](lane_probe.c) is a ~20-line kernel
+that exercises three compiler facts the chapter states — the lane id, the `SW_L0CS` load cache
+hint, and the `kernel_config` prologue — and [`run_lane_probe.sh`](run_lane_probe.sh) compiles it
+with `tpc-clang -march=gaudi2 -O2 -S` and greps the listing for each:
+
+```sh
+./run_lane_probe.sh
+```
+
+```
+  OK   lane id          READ %V0, V_LANE_ID_32
+  OK   SW_L0CS hint     ld_tnsr l0cs %V1, 0x0, %I2
+  OK   kernel_config    0x538
+  OK   MAX_SLM 16384
+  OK   MAX_VLM 81920
+  OK   V_LANE_ID_32
+```
+
+It needs only `tpc-clang` (no device), and it is the in-tree proof for the lane-id, cache-hint,
+local-memory and `kernel_config` statements in the chapter. The listing it greps is generated in a
+temp dir and deleted on exit.
+
+## The ON-DEVICE direct-SCAL lane-id launch: `lane_device.cpp`
+
+[`lane_id_kernel.c`](lane_id_kernel.c) stores `read_lane_id_4b_b()` lane by lane into a 64-element
+i32 tensor (`out[i] = i`). [`lane_device.cpp`](lane_device.cpp) launches it **directly through
+SCAL** — no graph compiler, no glue library, no GUID — by uploading the kernel's `.text` into
+`hbm_binary`, building a `Gaudi2TpcDesc`, dispatching an ECB list on the `mme_attention0` stream,
+waiting on the host fence, and checking `out[i] == i` for all 64 lanes. It also runs the tiny
+anchor graph first (one `gemm` + one `add_fwd_bf16` node), which the direct path requires.
+
+```sh
+./run_lane_device.sh            # module from HABANA_VISIBLE_MODULES, else 6
+./run_lane_device.sh 7          # or pass a physical module id
+```
+
+It needs a device and `tpc-clang`; `run_lane_device.sh` builds the kernel object and the program,
+then runs it. The kernel needs the vendored SCAL/descriptor headers in `../04-scal/headers`.
+
+
 which is the demo and then the test:
 
 ```sh

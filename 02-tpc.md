@@ -117,9 +117,28 @@ see {numref}`sec-the-max-rule-and-the-precondition-that-makes-it-true` and {doc}
 
 The three levels above are all there is, and the negative is load-bearing enough to state with its
 evidence: **the TPC is a single-context core.** There is no wave, no warp, no lockstep width below
-the register, no work-item notion distinct from the index space — there is no lane id either: the
-compiler's own string table carries `v_lane_id_8/16/32` and the call is **rejected**
-(`Archive/by-date/2026-10-12/vector-op-throughput/` {numref}`sec-the-activity-mode-is-a-decision-with-three-answers`) — and **no occupancy to tune**.
+the register, no work-item notion distinct from the index space — and **no occupancy to tune**.
+
+**A lane id does exist — under a different spelling.** The `v_lane_id_8/16/32` spelling is
+rejected, but the intrinsic **`read_lane_id_{1,2,4}b_b()`** works and is used pervasively: 83 of
+the 181 kernels in the direct path call `read_lane_id_4b_b()`, 3 call `read_lane_id_2b_b()`. The
+compiler's own macros are `V_LANE_ID_32 read_lane_id_4b_b()`, `V_LANE_ID_16 read_lane_id_2b_b()`,
+`V_LANE_ID_8 read_lane_id_1b_b()`, and the listing shows `READ %V0, V_LANE_ID_32`. See
+[`examples/02-tpc/lane_probe.c`](examples/02-tpc/lane_probe.c) — compile it with
+[`run_lane_probe.sh`](examples/02-tpc/run_lane_probe.sh) and it greps the `-S` listing for that
+line. **It also runs on a device:** [`examples/02-tpc/lane_id_kernel.c`](examples/02-tpc/lane_id_kernel.c)
+stores `read_lane_id_4b_b()` lane by lane into a 64-element output tensor, and
+[`lane_device.cpp`](examples/02-tpc/lane_device.cpp) launches it directly through SCAL (no graph
+compiler) and checks `out[i] == i` for all 64 lanes — run it with
+[`run_lane_device.sh`](examples/02-tpc/run_lane_device.sh). **Evidence:**
+{numref}`Evidence %s <ev-lane-id>`.
+
+**A per-load cache hint does exist — `SW_L0CS`.** Loads take a hint operand; `v_*_ld_tnsr_b(c,
+t, SW_L0CS)` emits `ld_tnsr l0cs`, and the direct path's 181 kernels use it 1312 times.
+`SW_L0CS` / `SW_L0CD` are the same bit (`0x1 << 5`) for load vs store, and `SW_EV_HINT` is
+`0x1 << 6`. The same `run_lane_probe.sh` greps for `ld_tnsr l0cs`. **Evidence:**
+{numref}`Evidence %s <ev-cache-hint>`.
+
 
 **No lockstep width below the register.** A 256-lane `i8` kernel and a 64-lane `f32` kernel with the **same skeleton, the same inner trip count and the same number of index-space points** take the **same time** — because one instruction consumes the whole 256-byte register either way ({numref}`sec-one-register-256-bytes-one-native-lane-width-per-element-siz`).
 
@@ -598,7 +617,7 @@ have — the chapter's own examples are in [`examples/02-tpc/`](examples/02-tpc/
 
 > ⚠ **The instrument does not exist for the TPC clock.** `hl-smi` exposes **no** TPC engine/cycle/clock counter of any name — its clock keys are `clocks.current.soc`, `clocks.max.soc`, `clocks.limit.soc` and `clocks.limit.tpc`, and `hl-smi -Q tpc_tpc_cycles` and `-Q clocks.current.tpc` both return *"Invalid --query-aip parameter"*. See {numref}`Evidence %s <sec-what-this-chapter-leaves-unknown-2>`.
 
-> ⚠ **And a hand-built C-API graph cannot be device-traced at all.** `synProfilerQueryRequiredMemory` and `synProfilerStart` return **`synUnsupported(18)`** for `synTraceDevice`, `synTraceAll` *and* `synTraceHost` — so the device trace is reachable only through the torch plugin path, and any C-API-only question needing execution windows is unanswerable by that route. Recorded so the next person does not re-try it.
+> ⚠ **And a hand-built C-API graph cannot be device-traced at all.** `synProfilerQueryRequiredMemory` and `synProfilerStart` return **`synUnsupported(18)`** for `synTraceDevice`, `synTraceAll` *and* `synTraceHost` — so the device trace is reachable only through the torch plugin path, and any C-API-only question needing execution windows is unanswerable by that route. Recorded so the next person does not re-try it. *(A direct-SCAL plan has its own instrument — a `PACKET_MSG_LONG` with `op=1` writes a 50 MHz hardware timestamp into HBM; {doc}`04-scal` {numref}`sec-scal-the-tick-profiler`.)*
 
 **Measurements:** the `hl-smi` key list, the five-part gate's instances and the `synUnsupported` result — {numref}`Evidence %s <ev-verify-instrument>`.
 
@@ -1166,6 +1185,18 @@ Every row is something this chapter hit or read. **Almost nothing fails loudly a
 | 7 | `import pytest` without pytest | `ModuleNotFoundError: No module named 'pytest'` at import, not at test time |
 | 8 | `prof.export_chrome_trace(path)` | `TypeError: … takes 2 positional arguments but 3 were given` — a monkey-patch out of step with torch 2.13; use `prof.profiler.export_chrome_trace(path)` |
 | 9 | a wrong access that compiles cleanly | nothing — see below |
+| 10 | **same-tensor `st_tnsr` before/with `ld_tnsr` in the same basic block** (Pitfall #24A) | **silent wrong result** — the load can read stale data |
+| 11 | **uninitialised `%SP*` predicate on a store** (Pitfall #24B) | **silent wrong result** — nested if-diamond miscompile |
+| 12 | **same-tensor intra-kernel `st_tnsr` → `ld_g`** (Pitfall #23.1) | **stale cache** — the `ld_g` can miss the store |
+| 13 | **256B row/stream not respected for scalar stores** (Pitfall #25) | **lost writes** across TPCs (non-coherent 256B scalar-L1 false sharing) |
+| 14 | **scalar `st_g` in a multi-TPC kernel** | **lost writes** — only strictly 1-TPC kernels may use scalar `st_g` |
+| 15 | **VLM spill regression** vs the baseline | the kernel spills vector local memory; a silent perf loss (a per-kernel baseline catches it) |
+| 16 | **MME operand base address not 128B-aligned** (Pitfall #12) | rejected by the guard (`validate_mme_addr_128b`), or an engine fault if bypassed |
+
+Rows 10–15 are the direct-path pitfalls a kernel gate encodes (`tools/check_direct_kernels.sh`,
+`NatTuck/GaudiRun` @ `29d84a0`); they are source reads of the gate's comments, not
+measurements here. Row 16 is a source read of `include/g2m/direct_mme.hpp:55-66`. See
+{numref}`Evidence %s <ev-direct-pitfalls>`.
 
 **Measurements:** the same register with its basis column, including the row whose basis is inferred rather than built — {numref}`Evidence %s <ev-what-goes-wrong>`.
 

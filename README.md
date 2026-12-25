@@ -75,7 +75,7 @@ with `{numref}`Evidence %s <ev-…>`` (which renders "Evidence 8.1").
 | 1 | {doc}`01-hardware` | reference | the hardware model · the three engines · the op → engine map · memory · bandwidth-with-its-size · the cost models · device identity and pinning · the on-die SRAM (the 48 MiB pool, what decides placement, the closed routes, how to observe it, what it is worth, how to brick a card) |
 | 2 | {doc}`02-tpc` | reference | the TPC execution model · the three concurrency levels · the VLIW bundle as the cost currency · vector registers and dtype rules · the workflow for writing a TPC kernel (`tpc-clang`, the `objcopy` embed, the host glue, the GUID, `GC_KERNEL_PATH`, exposing it to PyTorch, the bit-exact gate) |
 | 3 | {doc}`03-mme-dma` | reference | the DMA subsystem (eight tids, four cores, five DRAM/SRAM lanes) and the MME's cost model |
-| 4 | {doc}`04-scal` | reference | **stub** — SCAL, the layer below Synapse; seed material is [`notes/gaudirun-scout-report.md`](notes/gaudirun-scout-report.md) |
+| 4 | {doc}`04-scal` | reference | SCAL, the layer below Synapse: the handle and the config file as a resource partition · streams, pools and the command ring · the raw MME/TPC descriptor formats (`kernel_config` at MMIO `0x538`) · TPC ELF upload without the graph compiler · the SOB/monitor budget and the auditor · PDMA and HCL chaining · the anchor requirement · the tick profiler |
 | 5 | {doc}`05-synapse` | reference | what `@torch.compile` actually produces · the AOT-Autograd-plus-partitioner backend · what a recipe is and where it lives · what every submission costs · the memory budget · the four caches · where each constraint lives · the objects a region is made of · the dump instrument |
 | 6 | {doc}`06-pytorch` | reference | the compilation model (static shapes, specialized integers) · why a new shape or a new `int` is a new program · lazy, eager, compiled |
 
@@ -116,22 +116,31 @@ narratives and the UNKNOWN / dead-end registers it cites:
 |---|---|
 | {doc}`00-tldr` | **read this first** — terms, the five facts, the measurement rule, and the rulebook for overlap, bandwidth, TPC kernels, quantization, porting, profiling, iteration, and SRAM |
 
-Example code lives in [`examples/`](examples/01-hardware/README.md), organized by chapter — **40
-files**, of which **four** run CPU-only and have been verified end to end
-(`examples/07-overlap/03_inspect_graph_dumps.py --demo`, `examples/01-hardware/gap_histogram.py`
-including its `--selftest` control, `examples/08-profiling/attribute_chain.py`, and
-`examples/09-iteration/traced_state_gate.py` — whose `--selftest` is a gate **on** the gate: it
-asserts that it *fails* on the buggy construct), and one
-(`examples/10-porting/fp8_scale_adjustment.py`) is host-only and has been run. **The rest are
-annotated sketches** that need a device; each says so in its header — with one exception on the
-other side. **Chapter 2's example needs a device and has been run on one**: its 19 files build both
-artifacts and pass the gate on a real Gaudi 2
-({numref}`sec-testing-bit-exact-and-a-gate-that-can-fail`), and its *failing* variant is a
-measurement too ({numref}`sec-a-gate-that-cannot-fail-is-decoration`).
+Example code lives in [`examples/`](examples/01-hardware/README.md), organized by chapter — **57
+files** (plus the vendored headers under `examples/04-scal/headers/`), and a selection of them is
+run and checked by one command:
 
-Chapter 8's three programs are the exception to "annotated sketch": they were **run on a real Gaudi 2
-on 2026-10-21** and their outputs are archived, so the worked example in
-{numref}`sec-the-worked-example` is a measurement rather than a description.
+```sh
+tools/run_examples.sh                 # CPU-only + on-device checks; exits non-zero on drift
+tools/run_examples.sh --no-device     # the CPU-only checks only
+tools/run_examples.sh --module 7      # pick the physical AIP module
+```
+
+It runs eight CPU-only checks (the chapter-4 CPU programs, `examples/02-tpc/run_lane_probe.sh`, the
+`--selftest`/`--demo` controls in chapters 1, 7, 8 and 9, and `examples/10-porting/fp8_scale_adjustment.py`)
+and, when a device is present, three on-device demos: `synapse_cpp_minimal.cpp` (a GEMM graph with a
+CPU-reference check), `examples/04-scal/run_device.sh` (the SCAL device probe, the minimal ring
+submission, and the PDMA round trip), and `examples/02-tpc/run_lane_device.sh` (a direct-SCAL TPC
+lane-id kernel). Each
+program exits non-zero when its own check fails, so a red run means an example drifted. The rest are
+**annotated sketches** that need a device; each says so in its header. **Chapter 2's example also
+needs a device and has been run on one**: its 19 files build both artifacts and pass the gate on a
+real Gaudi 2 ({numref}`sec-testing-bit-exact-and-a-gate-that-can-fail`), and its *failing* variant
+is a measurement too ({numref}`sec-a-gate-that-cannot-fail-is-decoration`).
+
+Chapter 8's three programs were **run on a real Gaudi 2 on 2026-10-21** and their outputs are
+archived, so the worked example in {numref}`sec-the-worked-example` is a measurement rather than a
+description; `attribute_chain.py --selftest` is the CPU-only control.
 
 ## Timings and field reports
 
@@ -148,8 +157,10 @@ directory carries its own provenance and says what it does not cover.
 The outline in `AGENTS.md` is broader than what is written. Known gaps, so they are not
 mistaken for omissions:
 
-- **SCAL is a stub.** {doc}`04-scal` points at [`notes/gaudirun-scout-report.md`](notes/gaudirun-scout-report.md)
-  and nothing more; writing it is a separate task.
+- **SCAL is an interface chapter, not a measurement chapter.** {doc}`04-scal` documents the
+  layer below Synapse from source reads and header decodes; the direct-SCAL survey's 23
+  experiments (what `kernel_config` costs, whether disjoint TPC partitions overlap, the anchor's
+  necessity) are **not run** — the register is in {doc}`evidence/04-scal`.
 - **No prefill code example.** {doc}`10-porting` gives the prefill *structure* (co-schedule MME
   with TPC, budget DMA for MME staging) but the evidence base is decode-heavy, so there is no
   worked prefill arm.

@@ -1,5 +1,18 @@
 # GaudiRun scout report — HPU interfacing & kernel logic, and what it implies for the manual
 
+> **HISTORICAL — integrated.** This survey is the seed material for {doc}`/04-scal` and the
+> cross-chapter corrections applied from it. Its findings are now in the manual:
+> `04-scal.md` + `evidence/04-scal.md` (the SCAL layer, descriptors, config, sync budget, anchor,
+> tick profiler), and the corrections in `01-hardware.md` (MME engines, local memory 16 KiB,
+> 2 KiB SRAM reservation), `02-tpc.md` (lane id, `SW_L0CS`, `kernel_config`/`0x538`, the direct
+> pitfalls), `05-synapse.md` (code-pool regime, program download), `07-overlap.md` (SOB credit
+> encoding), `00-tldr.md` (graph-compile rule scope, SRAM placement).
+>
+> **Numbers here are from the survey's checkout and are stale against `NatTuck/GaudiRun` @
+> `29d84a0`** — the manual re-derived every count at the pinned commit (`evidence/04-scal.md`
+> has the table: 181 kernels, 83 lane-id files, 1312 `SW_L0CS`, `tpc_regs.h:1457`). Do not cite
+> a count from this file; cite the evidence file.
+
 Read-only survey of `/home/nat/DeepseekFlash/GaudiRun` against `/home/nat/Documents/g2-opt-manual`.
 Every claim below cites a file/symbol; numbers are quoted from the source that produced them.
 
