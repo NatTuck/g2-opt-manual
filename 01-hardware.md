@@ -101,9 +101,12 @@ bookkeeping, and "no engine" is the correct answer for it.
 This is the single most important structural fact in the chapter, because it means
 "which engine does this recipe use?" is usually the wrong question.
 
-Of **4,765** distinct recipe handles across the corpus, **3,301** carry exactly one engine, **475**
-carry two, and **989** carry all three. **Measurements:** the handle counts, one dump reproduced in
-full, and the two traps below — {numref}`Evidence %s <ev-the-op-engine-map>`.
+Of **8,698** recipe handles across the 141-trace corpus (counted per trace — a handle id is a
+per-process pointer and is never pooled), **7,344** carry exactly one engine, **365** carry two,
+and **989** carry all three. **No MME-only recipe exists anywhere in the corpus** — every MME
+event is co-resident with TPC and/or DMA. **Measurements:** the handle counts, the pooling
+correction, one dump reproduced in full, and the two traps below —
+{numref}`Evidence %s <ev-the-op-engine-map>`.
 
 One observed example, a recipe built from two independent ops in one
 `torch.compile(fullgraph=True)` region — nine nodes, **DMA ×3, MME ×3, TPC ×1**, plus two
@@ -625,8 +628,8 @@ page still gets the same chapter, and those rows are the ones least likely to ch
    queues" and "8 tids" are both correct about different things.
 2. **One transfer at a time per lane; five lanes in parallel (measured Σ/union 2.79–2.97×).**
 3. **No op → queue mapping** — the lane is a per-transfer round-robin choice.
-4. **One compiled recipe routinely contains all three engines** (989 of 4,765 handles carry all
-   three). Do not count nodes naively.
+4. **One compiled recipe routinely contains all three engines** (989 of 8,698 handles carry all
+   three; no MME-only recipe exists). Do not count nodes naively.
 5. **Bandwidth is size-dependent.** 2,147 GB/s for the TPC stream at ≥134 MB; the DMA engine is
    ~1,776 GB/s at 16–64 MB and ~2,025 at ≥256 MB. **Eager `torch.copy_` is TPC, not the DMA
    engine.**

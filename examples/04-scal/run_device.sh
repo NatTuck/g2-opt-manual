@@ -9,6 +9,10 @@
 #   06_ring_submit        build a 2-instruction command buffer (NOP + LBW_WRITE
 #                         0x80000001), submit it to a stream, wait for the host fence
 #                         credit to advance 0 -> 1.
+#   07_pdma_copy          a PDMA (host<->device) round trip: H2D a pattern to HBM, D2H
+#                         it back, and compare the bytes. Also shows the failure when
+#                         both PDMA groups share one submission (they are independent
+#                         queues, so the D2H can overtake the H2D).
 #
 # Needs a device (SynapseAI + libscal). Exit 0 = both programs passed their checks.
 #
@@ -58,3 +62,18 @@ echo "== building 06_ring_submit =="
 
 echo "== 06_ring_submit (module $MODULE) =="
 "$out/06_ring_submit" "$MODULE"
+
+echo
+echo "== building 07_pdma_copy =="
+"$CXX" -std=c++17 -O2 \
+    -I headers/hcl -I headers/hl-thunk -I /usr/include/habanalabs \
+    07_pdma_copy.cpp \
+    -L /usr/lib/habanalabs -lSynapse -lscal \
+    -o "$out/07_pdma_copy"
+
+echo "== 07_pdma_copy (module $MODULE) =="
+"$out/07_pdma_copy" "$MODULE"
+
+echo
+echo "== 07_pdma_copy --single-submit (negative control: the D2H races the H2D) =="
+"$out/07_pdma_copy" "$MODULE" --single-submit

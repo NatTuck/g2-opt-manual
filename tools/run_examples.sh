@@ -11,6 +11,7 @@
 #     examples/02-tpc/run_lane_probe.sh                  compiler-listing check for the lane
 #                                                        id, SW_L0CS, kernel_config, limits
 #     examples/01-hardware/gap_histogram.py --selftest   the alignment control
+#     examples/01-hardware/handle_count.py --selftest    the per-trace vs pooled handle count
 #     examples/07-overlap/03_inspect_graph_dumps.py --demo   synthetic post-graph dump
 #     examples/08-profiling/attribute_chain.py --selftest    positive + negative control
 #     examples/09-iteration/traced_state_gate.py --selftest  gate-on-the-gate
@@ -94,6 +95,7 @@ if [ "$list_only" = 1 ]; then
     run "04-scal CPU examples" true
     run "02-tpc lane_probe" true
     run "01-hardware gap_histogram --selftest" true
+    run "01-hardware handle_count --selftest" true
     run "07-overlap 03_inspect_graph_dumps --demo" true
     run "08-profiling attribute_chain --selftest" true
     run "09-iteration traced_state_gate --selftest" true
@@ -111,6 +113,7 @@ fi
 run "04-scal CPU examples" bash examples/04-scal/run.sh
 run "02-tpc lane_probe" bash examples/02-tpc/run_lane_probe.sh
 run "01-hardware gap_histogram --selftest" "$PYTHON" examples/01-hardware/gap_histogram.py --selftest
+run "01-hardware handle_count --selftest" "$PYTHON" examples/01-hardware/handle_count.py --selftest
 run "07-overlap 03_inspect_graph_dumps --demo" "$PYTHON" examples/07-overlap/03_inspect_graph_dumps.py --demo
 run "08-profiling attribute_chain --selftest" "$PYTHON" examples/08-profiling/attribute_chain.py --selftest
 run "09-iteration traced_state_gate --selftest" "$PYTHON" examples/09-iteration/traced_state_gate.py --selftest

@@ -116,7 +116,7 @@ narratives and the UNKNOWN / dead-end registers it cites:
 |---|---|
 | {doc}`00-tldr` | **read this first** — terms, the five facts, the measurement rule, and the rulebook for overlap, bandwidth, TPC kernels, quantization, porting, profiling, iteration, and SRAM |
 
-Example code lives in [`examples/`](examples/01-hardware/README.md), organized by chapter — **55
+Example code lives in [`examples/`](examples/01-hardware/README.md), organized by chapter — **57
 files** (plus the vendored headers under `examples/04-scal/headers/`), and a selection of them is
 run and checked by one command:
 
@@ -126,11 +126,12 @@ tools/run_examples.sh --no-device     # the CPU-only checks only
 tools/run_examples.sh --module 7      # pick the physical AIP module
 ```
 
-It runs seven CPU-only checks (the chapter-4 CPU programs, `examples/02-tpc/run_lane_probe.sh`, the
+It runs eight CPU-only checks (the chapter-4 CPU programs, `examples/02-tpc/run_lane_probe.sh`, the
 `--selftest`/`--demo` controls in chapters 1, 7, 8 and 9, and `examples/10-porting/fp8_scale_adjustment.py`)
 and, when a device is present, three on-device demos: `synapse_cpp_minimal.cpp` (a GEMM graph with a
-CPU-reference check), `examples/04-scal/run_device.sh` (the SCAL device probe and the minimal ring
-submission), and `examples/02-tpc/run_lane_device.sh` (a direct-SCAL TPC lane-id kernel). Each
+CPU-reference check), `examples/04-scal/run_device.sh` (the SCAL device probe, the minimal ring
+submission, and the PDMA round trip), and `examples/02-tpc/run_lane_device.sh` (a direct-SCAL TPC
+lane-id kernel). Each
 program exits non-zero when its own check fails, so a red run means an example drifted. The rest are
 **annotated sketches** that need a device; each says so in its header. **Chapter 2's example also
 needs a device and has been run on one**: its 19 files build both artifacts and pass the gate on a

@@ -230,6 +230,20 @@ Two more SCAL-level routes a direct plan uses:
 
 - **PDMA** — the host↔device DMA engine, with scatter/gather and device-VA scatter. It is how
   patch buffers and ELF bytes reach HBM without going through Synapse's `synMemCopyAsync`.
+  **A hand-built PDMA round trip works** ([`07_pdma_copy.cpp`](examples/04-scal/07_pdma_copy.cpp)):
+  H2D a 1024-byte pattern to `hbm_shared` in the `SCAL_PDMA_TX_DATA_GROUP`, D2H it back in the
+  `SCAL_PDMA_RX_GROUP`, and compare the read-back — all bytes match. Two things this pins down:
+  the two PDMA groups are **independent queues**, so in one submission the D2H overtakes the H2D
+  (the demo submits, waits, then submits); and `scal_stream_submit`'s `pi` is a **cumulative**
+  producer index. The measured commands and fields are in
+  {numref}`Evidence %s <ev-scal-pdma>`.
+- **EDMA is the other "DMA"** — the device-internal DMA engine a *recipe* uses
+  (`SCAL_EDMA_COMPUTE_GROUP`, five compute engines), not the host PCIe engine. A compiled DMA
+  node's descriptor is `gaudi2::DmaDesc` at MMIO `0xB860`; its program loads the descriptor
+  registers and writes `dst_tsize_0` last with `swtc=1`, and the descriptor is **committed from
+  the work-distribution context** (`edma_wd_ctxt_t.dma_commit_reg`) by a dynamic ECB list's
+  `SCHED_DMA` + `WD_FENCE_AND_EXE`, not by a register write in the static program. The decoded
+  compiler recipe is in {numref}`Evidence %s <ev-scal-edma>`.
 - **HCL chaining** — the direct path dlsyms `synStreamGetHclStreamHandle` and HCL's
   `streamWaitEvent` / `eventRecord`, and chains compute to a collective through a **hardware
   monitor** (SM2 monitor → SM3 LongSO), so a compute stage can signal HCCL and HCCL can signal

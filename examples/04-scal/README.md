@@ -5,12 +5,12 @@ descriptor and packet formats, the resource partition, and the sync-manager budg
 
 **Four CPU-only programs** — `g++ -std=c++20`, no device, no SynapseAI install — are the in-tree
 evidence for the programming-model facts in the chapter: the numbers below are printed by the
-programs, not copied from a note. **Two on-device probes** (`05`, `06`) reach a real device through
-SynapseAI and SCAL, and check the same facts against hardware.
+programs, not copied from a note. **Three on-device probes** (`05`, `06`, `07`) reach a real device
+through SynapseAI and SCAL, and check the same facts against hardware.
 
 ```sh
 ./run.sh                 # builds and runs the four CPU-only programs
-./run_device.sh [module] # builds and runs the two on-device probes (needs a device)
+./run_device.sh [module] # builds and runs the three on-device probes (needs a device)
 ```
 
 | file | what it shows | needs a device? |
@@ -21,6 +21,7 @@ SynapseAI and SCAL, and check the same facts against hardware.
 | [`04_sync_audit.cpp`](04_sync_audit.cpp) | a condensed copy of the direct-SCAL sync-manager budget auditor (from GaudiRun, Apache-2.0) on three plans: a good one, one that overflows the 254-SOB pool, one with a same-fence credit-stealing race | **no** |
 | [`05_scal_device_info.cpp`](05_scal_device_info.cpp) | opens a device, reaches SCAL through the fd, and **checks** `sramBase`/`sramSize`, `scal_get_sram_size()` (and the 2 KiB `tpc_barrier_in_sram` delta), the memory pools, `mme_attention_sos` / `mme_attention_monitors`, a stream's alignment (invalid before `set_commands_buffer`), and the host fence counter | **yes** |
 | [`06_ring_submit.cpp`](06_ring_submit.cpp) | builds a two-instruction ring (NOP + `LBW_WRITE 0x80000001` to the host fence SOB), submits it to `mme_attention0`, and **checks** the host fence counter advances 0 → 1 — a complete direct-SCAL round trip with no graph | **yes** |
+| [`07_pdma_copy.cpp`](07_pdma_copy.cpp) | a hand-built **PDMA** (host↔device) round trip: H2D a 1024-byte pattern to `hbm_shared` in the `SCAL_PDMA_TX_DATA_GROUP`, D2H it back in the `SCAL_PDMA_RX_GROUP`, and **checks** the read-back matches. Also shows the failure when both groups share one submission (they are independent queues, so the D2H overtakes the H2D); `--single-submit` is the negative control | **yes** |
 
 ## The vendored headers — provenance and licence
 

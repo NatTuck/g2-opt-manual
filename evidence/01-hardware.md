@@ -77,13 +77,32 @@ The engine composition of real recipes, the handle counts, one dump reproduced i
 all, which is why the marker's 98.85 % coverage is not a limitation — the missing 1.15 % is
 exactly the host bookkeeping, and "no engine" is the correct answer for it.
 
-Of **4,765** distinct recipe handles across the corpus:
+**The aggregation unit is one `recipeHandle` within one trace.** A handle id is a per-process
+pointer, so it must never be pooled across traces (the same document that reports this also shows
+the dominant decode recipe carrying a *different* handle in every rank). Counting **handle
+instances, per trace**, over the 141-trace corpus (**8,698** handles):
 
-| engines present in the recipe | handles |
-|---|---|
-| exactly 1 | **3,301** |
-| exactly 2 | **475** |
-| **all 3** | **989** |
+| engines present in the recipe | handles | % handles |
+|---|---:|---:|
+| TPC only | 7,137 | 82.05 |
+| DMA only | 207 | 2.38 |
+| TPC + MME | 261 | 3.00 |
+| TPC + DMA | 78 | 0.90 |
+| MME + DMA | 26 | 0.30 |
+| **TPC + MME + DMA** | **989** | **11.37** |
+| **MME only** | **0** | 0.00 |
+| **total** | **8,698** | 100.00 |
+
+By count of engines: **7,344** single-engine, **365** two-engine, **989** three-engine.
+
+**Correction (2026-12-24).** This entry previously read **4,765** handles (3,301 / 475 / 989).
+That was a **pooling artifact**: the archived `recipes.json` reduction keyed a *global* dict by
+handle id across all 141 traces, so 1,393 of the 4,765 keys were a handle id reused in more than
+one trace (the sentinel `"0"` alone appears in all 141), and the rest are one row per
+trace-handle. The per-trace reduction is the valid one: **8,698** handle instances. The
+three-engine count is 989 either way (by coincidence of the reduction — the 989 pooled keys are
+the 989 per-trace instances). **MEASURED** (recomputed from
+`Archive-2026-10-11/engine-map/recipes.json` and `by-date/2026-10-11/recipe_engines/per_trace_recipes.json`).
 
 **MEASURED.** One observed example, a recipe built from two independent ops in one
 `torch.compile(fullgraph=True)` region — nine nodes, **DMA ×3, MME ×3, TPC ×1**, plus two

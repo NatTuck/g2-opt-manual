@@ -14,6 +14,7 @@ repository** on a real Gaudi 2 (Synapse 1.24.2, module 6) and its GEMM is bit-ex
 | [`trace_engines.py`](trace_engines.py) | attributing trace events to engines from `args["HW event name"]`; plus the `torch.copy_` trap | yes for `--selftest`, no for parsing a trace |
 | [`devprobe.py`](devprobe.py) | the 20-line **pre-flight** that catches a silently-broken profiler shim | yes |
 | [`gap_histogram.py`](gap_histogram.py) | decomposing the **`wall - merged` gap** by hole width, and testing rank alignment against a null — the instrument that decides whether a gap is communication | **no** — CPU-only, parses an existing trace; `--selftest` is CPU-only too |
+| [`handle_count.py`](handle_count.py) | the **engine-composition table** counted the one right way: handle instances summed **per trace**, never pooled (a `recipeHandle` is a per-process pointer). `--selftest` runs the pooling artifact on a synthetic 3-trace corpus; with a path it reproduces the 141-trace table (8,698 handles) | **no** — CPU-only |
 
 ---
 

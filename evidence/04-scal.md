@@ -365,6 +365,89 @@ fence 3 (`fence_reg(fence3_addr, id) = fence3_addr − (3−id)×0x14`), fence 6
 
 ---
 
+(ev-scal-pdma)=
+## PDMA — a measured round trip
+
+**MEASURED (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver
+`1.24.2-52a555d` — module 6).** `examples/04-scal/07_pdma_copy.cpp` builds a PDMA command buffer by
+hand and verifies the bytes that come back. A 1024-byte pattern `(i*7+3) & 0xff` is written into a
+`host_shared` buffer, copied to an `hbm_shared` buffer by a
+`sched_arc_cmd_pdma_batch_transfer_t` in the `SCAL_PDMA_TX_DATA_GROUP` (H2D), copied back by one in
+the `SCAL_PDMA_RX_GROUP` (D2H), and the read-back is compared: **all 1024 bytes match**.
+
+The command is a 16-byte header + one 20-byte `sched_arc_pdma_commands_params_t`:
+
+| field | H2D | D2H |
+|---|---|---|
+| `opcode` | `SCHED_COMPUTE_ARC_CMD_PDMA_BATCH_TRANSFER` (8) | same |
+| `engine_group_type` | `SCAL_PDMA_TX_DATA_GROUP` (5) | `SCAL_PDMA_RX_GROUP` (6) |
+| `workload_type` | `ENG_PDMA_ARC_CMD_BATCH_NO_FRAGMENTATION` (1) | same |
+| `stream_ctxt_id` | `PDMA_DIR_HOST2DEV` (1) | `PDMA_DIR_DEV2HOST` (0) |
+| `has_payload` / `batch_count` | 1 / 1 | 1 / 1 |
+| `pay_data` / `pay_addr` | `0x80000001` / host SOB addr | same |
+
+**The two PDMA groups are independent queues.** With the H2D and the D2H in **one** submission and
+one fence wait, the D2H **overtakes** the H2D and the read-back is stale — measured, and it is
+deterministic (3/3 runs). The demo therefore submits the H2D, waits for its credit, then submits
+the D2H (the direct path's `pdma_h2d_sync` then `pdma_d2h_sync` pattern), and only then reads back.
+The `--single-submit` flag is the negative control: it asserts the race, and returns 0 when the
+race is observed.
+
+**`scal_stream_submit`'s `pi` is a cumulative producer index**, masked `pi & (ring − 1)` before the
+call; a second submission must advance `pi` past the first (the ring demo and the direct path both
+do this). Treating `pi` as a per-submission offset makes the second submission overwrite the first.
+
+---
+
+(ev-scal-edma)=
+## EDMA — what a compiled recipe's DMA program looks like
+
+The "DMA" engine a recipe uses is **EDMA** (`SCAL_EDMA_COMPUTE_GROUP`, engine group 2; five
+compute engines `DCORE0_EDMA_0/1`, `DCORE1_EDMA_0/1`, `DCORE2_EDMA_0` per the vendored
+`scal-g2m.json`), distinct from PDMA (the host↔device PCIe engine, `SCAL_PDMA_*_GROUP`).
+
+**Source read** (the archived 1.16 tree, `platform/gaudi2/graph_compiler/`):
+
+- **The descriptor** is `gaudi2::DmaDesc` = `block_axuser_dma_core_ctx` (240 B): an 80-byte
+  `block_axuser`, 4 words of padding, then a 144-byte `block_dma_core_ctx`. Its register window is
+  `DMA_BLOCK_BASE 0xB000` + `ctx_axuser` at 0x800 → `ctx` at **0xB860**; `ctx.commit` at
+  **0xB8EC**, `ctx.wr_comp_wdata` at **0xB8C4**, `ctx.src_base_lo` at **0xB8D8**,
+  `ctx.dst_base_lo` at **0xB8E0** (computed from the vendored `dma_core_ctx_regs.h`).
+- **The descriptor generator** (`dma_descriptor_generator.cpp`) sets `src_tsize_0` = dim-0 bytes,
+  `src_tsize_1..4` = dims in elements, `*_stride_*` = bytes, `src/dst_offset_*` and
+  `src/dst_base_*` from the ROI, and for a transpose `te_numrows` and `ctrl.transpose`/`dtype`.
+- **The `commit` register** (`DmaDescQueue::getCommitRegVal`) sets `add_offset_0 = 1` always,
+  `wr_comp_en = 1` when signalling (or for transpose, a HW-bug workaround), `mem_set` for a
+  memset, `lin` for a linear DMA.
+- **Completion** is `wr_comp_wdata = (0xC0000000 & (SYNC_OP_ADD << 29)) | 1` = `0x80000001`
+  (increment by 1), written to `wr_comp_addr_lo/hi` (the sync-object address).
+
+**MEASURED (2026-12-24, Synapse 1.24.2, module 6).** A serialized `memcpy` recipe
+(`synRecipeSerialize`; the compiler lowers `memcpy` to a `memcpy_dma` node, so this is the
+compiler's own EDMA program) was decoded. The 264-byte execution blob is a QMAN program whose
+packets are, in order:
+
+1. a **base-register latency workaround** the compiler always emits: `WREG32 0xa2c8 = 1` then a
+   `FENCE` (the same `BaseRegLatencyWaBlob` the eager template uses);
+2. the descriptor register writes — `0xb810` (`axuser.hb_wr_reduction`), `0xb86c` (`ctx.idx`),
+   `0xb870` (`ctx.idx_inc`), `0xb8bc` (`ctx.wr_comp_addr_hi`), a bulk write of
+   `0xb8c0..0xb8e0`, and the tensor bases;
+3. **`0xb8e8` (`ctx.dst_tsize_0`) written last, with `swtc=1`** (switch CQ: the descriptor is
+   pushed into the ARC command queue).
+
+The compiler's EDMA program **never writes `ctx.commit`** — the `commit` value lives in the
+**work-distribution context** (`edma_wd_ctxt_t.dma_commit_reg`, 196 B) that the **dynamic ECB
+list** copies into the engine's DCCM with an `ECB_CMD_SCHED_DMA` and then commits with
+`ECB_CMD_WD_FENCE_AND_EXE` (`dma_completion=1`, `wd_ctxt_id`). The static list only *loads* the
+descriptor registers; the dynamic list *fires* the descriptor.
+
+**Not yet demonstrated: a hand-built EDMA copy from a bare SCAL ring.** The PDMA round trip above
+is the demonstrated host↔device path; the EDMA descriptor layout above is a source read plus a
+decoded compiler recipe. A direct-SCAL EDMA dispatch that fires a fence has not been built — see
+the UNKNOWN register.
+
+---
+
 (ev-scal-anchor)=
 ## The anchor requirement — source read
 
@@ -441,6 +524,8 @@ chapters are also listed there.
 | 21 | Does a >2 GiB tensor work with IRF44? | **UNKNOWN** | see #2 |
 | 22 | What does `num_valid_srfs = 32` cost vs fewer? | **UNKNOWN** | measure |
 | 23 | Does the `tpc_cmd = 0xa` (vs 0xf) cache-invalidate default matter? | **UNKNOWN** | measure |
+| 24 | Does a hand-built PDMA H2D/D2H round trip carry bytes correctly? | **ANSWERED — YES** (MEASURED 2026-12-24): H2D then D2H of a 1024-byte pattern reads back identical; the two PDMA groups are independent queues, so one submission lets the D2H overtake the H2D ({numref}`Evidence %s <ev-scal-pdma>`) | done |
+| 25 | What does a hand-built EDMA (device DMA) copy need to fire a fence? | **UNKNOWN** — the descriptor layout and the compiler's EDMA program are decoded (a serialized `memcpy` recipe: register loads, `dst_tsize_0` last with `swtc=1`, `commit` supplied from the work-distribution context by `SCHED_DMA` + `WD_FENCE_AND_EXE`), but a direct-SCAL EDMA dispatch from a bare ring has not been made to fire a fence ({numref}`Evidence %s <ev-scal-edma>`) | build a direct EDMA dispatch and find what makes it commit |
 
 ---
 
