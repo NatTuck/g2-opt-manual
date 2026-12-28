@@ -2,18 +2,19 @@
 
 Small, illustrative programs for the hardware model in [`../../01-hardware.md`](../../01-hardware.md).
 
-**Status:** these are distilled from code that *was* run and verified on Gaudi 2, but they have
-**not been re-run in this repository**. They are illustrative skeletons: the API call sequences
-and the "what to look for" notes are the valuable part, not the line count. Where a call sequence
-was hard to get right, the comment says why.
+**Status:** these are distilled from code that *was* run and verified on Gaudi 2. Where a program
+is an illustrative skeleton its row says so; **`synapse_cpp_minimal.cpp` has been re-run in this
+repository** on a real Gaudi 2 (Synapse 1.24.2, module 6) and its GEMM is bit-exact
+(`max |C - A*B| = 0`). It is one of the checks `tools/run_examples.sh` runs.
 
 | file | what it shows | needs a device? |
 |---|---|---|
-| [`synapse_cpp_minimal.cpp`](synapse_cpp_minimal.cpp) | the smallest correct SynapseAI C++ program: init → acquire → graph → one GEMM node → compile → launch | yes |
+| [`synapse_cpp_minimal.cpp`](synapse_cpp_minimal.cpp) | the smallest correct SynapseAI C++ program: init → acquire → graph → one GEMM node → compile → launch → **CPU-reference check** (verified on device, bit-exact) | yes |
 | [`dump_post_graphs.py`](dump_post_graphs.py) | reading **per-node engine identity** out of the compiler's own graph dump — the answer to "does this recipe use more than one engine?" | yes (to produce a dump) |
 | [`trace_engines.py`](trace_engines.py) | attributing trace events to engines from `args["HW event name"]`; plus the `torch.copy_` trap | yes for `--selftest`, no for parsing a trace |
 | [`devprobe.py`](devprobe.py) | the 20-line **pre-flight** that catches a silently-broken profiler shim | yes |
 | [`gap_histogram.py`](gap_histogram.py) | decomposing the **`wall - merged` gap** by hole width, and testing rank alignment against a null — the instrument that decides whether a gap is communication | **no** — CPU-only, parses an existing trace; `--selftest` is CPU-only too |
+| [`handle_count.py`](handle_count.py) | the **engine-composition table** counted the one right way: handle instances summed **per trace**, never pooled (a `recipeHandle` is a per-process pointer). `--selftest` runs the pooling artifact on a synthetic 3-trace corpus; with a path it reproduces the 141-trace table (8,698 handles) | **no** — CPU-only |
 
 ---
 
@@ -40,7 +41,12 @@ indirectly, by what the compiler can cluster (see [chapter 5](../../05-synapse.m
 
 Also: **graph inputs must live in a persistent, application-managed section, one section per
 input.** Otherwise the compiler's persistence check rejects the graph; and two tensors sharing a
-section at the same offset overlap, which the launch rejects.
+section at the same offset overlap, which the launch rejects. The section is created with
+`synSectionCreate` + `synSectionSetPersistent(true)` + `synTensorAssignToSection`, after
+`synTensorHandleCreate` / `synTensorSetGeometry` / `synTensorSetDeviceDataType`; the older
+`synTensorDescriptor` + `synTensorCreate` form compiles but `synLaunch` fails with synStatus 30
+(`synFailedSectionValidation`). The launch binds by **tensor id** (`synTensorRetrieveIds`, flags 0)
+and needs the recipe's workspace (`synWorkspaceGetSize`) allocated and passed.
 
 ### 3. `torch.copy_` is not the DMA engine (eager mode)
 

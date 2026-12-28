@@ -144,12 +144,106 @@ def preflight(events, regions, dev):
     return True
 
 
+def _write_fixture(root, with_regions):
+    """Build a tiny trace + spec + dumps triple that exercises the whole chain.
+
+    With `with_regions` False the trace has device events but NO `Torch-Compiled
+    Region` spans -- the HPU-only capture that cannot be attributed to code, which
+    the preflight must reject (the negative control).
+    """
+    os.makedirs(root, exist_ok=True)
+    events = []
+    if with_regions:
+        events.append({"name": "Torch-Compiled Region: 0/0", "ph": "X", "ts": 0, "dur": 1000})
+        events.append({"name": "launch_recipe", "ph": "X", "ts": 100, "dur": 10})
+        events.append({"name": "enqueueWithExternalEventsExt", "ph": "X", "ts": 200,
+                       "dur": 10, "args": {"recipeId": 7, "recipeName": "g"}})
+    events.append({"name": "allocateDeviceMemory", "cat": "hpu_op", "ph": "X",
+                   "ts": 50, "dur": 10})
+    events.append({"name": "mme_event", "cat": "kernel", "ph": "X", "ts": 300, "dur": 500,
+                   "args": {"HW event name": "MMEH_WB1_MON_TS_BIT1", "recipeId": 7}})
+    trace = os.path.join(root, "trace.json")
+    with open(trace, "w") as fh:
+        json.dump({"traceEvents": events}, fh)
+
+    spec = os.path.join(root, "spec")
+    os.makedirs(spec, exist_ok=True)
+    with open(os.path.join(spec, "trace.log"), "w") as fh:
+        fh.write("TORCH_TRACE " + json.dumps({"compilation_metrics": {
+            "compile_id": "0/0", "co_name": "mme_block",
+            "co_filename": "model.py", "co_firstlineno": 10}}) + "\n")
+
+    dumps = os.path.join(root, "dumps")
+    os.makedirs(os.path.join(dumps, ".graph_dumps"), exist_ok=True)
+    with open(os.path.join(dumps, ".graph_dumps",
+                           "graph_0000_fused_0_syn_1000000_1000000_123.0.12345.post.json"),
+              "w") as fh:
+        json.dump({"graphs": [{"recipe_debug_id": 7,
+                               "nodes": [{"type": "gemm"}, {"type": "gemm"}]}]}, fh)
+    return trace, spec, dumps
+
+
+def selftest():
+    """Run the chain on synthetic fixtures and check both verdicts.
+
+    Two arms:
+      * positive -- a well-formed trace/spec/dumps triple must attribute the MME
+        device time to `model.py:10:mme_block` and return 0 (PASS).
+      * negative -- the same trace with the `Torch-Compiled Region` spans removed
+        (an HPU-only capture) must be rejected by the preflight and return 1.
+    If either arm disagrees, the selftest fails.
+    """
+    import contextlib
+    import io
+    import tempfile
+
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix="attr-chain-selftest-") as tmp:
+        # positive arm
+        t, s, d = _write_fixture(os.path.join(tmp, "pos"), with_regions=True)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["attribute_chain.py", t, "--spec", s, "--dumps", d])
+        out = buf.getvalue()
+        ok_pos = (rc == 0 and "PASS" in out and "model.py:10:mme_block" in out
+                  and "MME" in out)
+        print(f"selftest positive arm: rc={rc} PASS={'PASS' in out} "
+              f"labelled={'model.py:10:mme_block' in out} -> {'OK' if ok_pos else 'FAIL'}")
+        if not ok_pos:
+            failures += 1
+            print(out)
+
+        # negative arm: HPU-only capture, no region spans
+        t2, s2, d2 = _write_fixture(os.path.join(tmp, "neg"), with_regions=False)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc2 = main(["attribute_chain.py", t2, "--spec", s2, "--dumps", d2])
+        out2 = buf.getvalue()
+        ok_neg = (rc2 == 1 and "CANNOT BE ATTRIBUTED" in out2)
+        print(f"selftest negative arm: rc={rc2} refused={'CANNOT BE ATTRIBUTED' in out2} "
+              f"-> {'OK' if ok_neg else 'FAIL'}")
+        if not ok_neg:
+            failures += 1
+            print(out2)
+
+    print("selftest: " + ("PASS -- the chain attributes a good trace and refuses a bad one."
+                          if failures == 0 else f"FAIL -- {failures} arm(s) wrong"))
+    return 0 if failures == 0 else 1
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
-    ap.add_argument("trace")
-    ap.add_argument("--spec", required=True)
-    ap.add_argument("--dumps", required=True)
+    ap.add_argument("trace", nargs="?")
+    ap.add_argument("--spec")
+    ap.add_argument("--dumps")
+    ap.add_argument("--selftest", action="store_true",
+                    help="run the synthetic positive/negative control and exit")
     args = ap.parse_args(argv[1:])
+
+    if args.selftest:
+        return selftest()
+    if not args.trace or not args.spec or not args.dumps:
+        ap.error("pass a trace with --spec DIR --dumps DIR (or --selftest)")
 
     labels = load_spec(args.spec)
     dumps = load_dumps(args.dumps)

@@ -101,6 +101,7 @@ examples/10-porting/README
 examples/08-profiling/README
 examples/09-iteration/README
 examples/02-tpc/README
+examples/04-scal/README
 experiments/README
 ```
 

@@ -104,6 +104,67 @@ within a TPC, ROIs within a node, nodes within a recipe — executes **one work 
 
 ---
 
+(ev-lane-id)=
+## The lane id, the load cache hint, and the compiler's own limits
+
+**source read** — the compiler's own output, and a compile run in this container:
+
+- `tpc-clang -march=gaudi2 -dM -E -x c /dev/null` defines:
+  ```
+  #define MAX_SLM 16384
+  #define MAX_VLM 81920
+  #define V_LANE_ID_16 read_lane_id_2b_b()
+  #define V_LANE_ID_32 read_lane_id_4b_b()
+  #define V_LANE_ID_8 read_lane_id_1b_b()
+  ```
+- A kernel using `read_lane_id_4b_b()` and `v_u8_ld_tnsr_b(..., SW_L0CS)` compiles and the `-S`
+  listing contains `READ %V0, V_LANE_ID_32` and `ld_tnsr l0cs %V1, 0x0, %I2` — **verified in this
+  container** by `examples/02-tpc/run_lane_probe.sh` (CPU-only: compiles `lane_probe.c` and greps
+  the listing).
+- `SW_L0CS` / `SW_L0CD` are `0x1 << 5` and `SW_EV_HINT` is `0x1 << 6` (the compiler's preprocessor
+  output).
+- **MEASURED on device (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver
+  `1.24.2-52a555d` — module 6):** `examples/02-tpc/lane_id_kernel.c`
+  stores `read_lane_id_4b_b()` lane by lane into a 64-element i32 tensor, and
+  `examples/02-tpc/lane_device.cpp` launches it **directly through SCAL** (no graph compiler, no
+  glue library, no GUID) via `run_lane_device.sh`. The output reads back **`out[i] == i` for all 64
+  lanes** — the lane id is 0..63 in a 64-lane f32/i32 vector register, verified on hardware, not
+  only inferred from the listing. (The same launch also confirms the anchor requirement and the
+  direct-SCAL TPC path — see {doc}`/evidence/04-scal` {numref}`Evidence %s <ev-scal-anchor>`.)
+
+**How pervasive the two features are** — counts re-derived at `NatTuck/GaudiRun` @ `29d84a0`
+(`rg` over `tpc/kernels/`, 181 kernel `.c` files):
+
+| feature | files | occurrences |
+|---|---|---|
+| `read_lane_id_4b_b` | 83 | — |
+| `read_lane_id_2b_b` | 3 | — |
+| `SW_L0CS` | — | **1312** |
+| `__local__` declarations | 72 | — |
+
+**The earlier "no lane id" claim was about the spelling.** `v_lane_id_8/16/32` is rejected;
+`read_lane_id_{1,2,4}b_b()` is the working intrinsic.
+
+**The local-memory limit the compiler itself defines** is `MAX_SLM 16384` (16 KiB scalar) and
+`MAX_VLM 81920` (80 KiB vector). The "small VLM" 16 KiB regime is the `small_vlm` descriptor bit,
+not a separate macro — see {doc}`/evidence/04-scal` {numref}`Evidence %s <ev-scal-descriptor>`.
+
+(ev-cache-hint)=
+### The load cache hint — the evidence
+
+**source read** — the compiler's preprocessor output and the `-S` listing:
+
+- `SW_L0CS = 0x1 << 5` and `SW_L0CD = 0x1 << 5` (the same bit for load vs store), `SW_EV_HINT =
+  0x1 << 6`.
+- `v_u8_ld_tnsr_b(c, t, SW_L0CS)` emits `ld_tnsr l0cs %V1, 0x0, %I2` — **verified in this
+  container** by `examples/02-tpc/run_lane_probe.sh`.
+- 1312 occurrences of `SW_L0CS` across the 181 kernels of `NatTuck/GaudiRun` @ `29d84a0`.
+
+**Not measured:** what the hint buys on a streaming load (same kernel with and without it) —
+{numref}`Evidence %s <ev-scal-unknown>` (in {doc}`/evidence/04-scal`) item 9.
+
+---
+
 (ev-bundle-per-cycle)=
 ## One bundle per cycle, measured
 
@@ -1005,6 +1066,30 @@ wrote past the tensor's end ({numref}`Evidence %s <sec-what-this-chapter-leaves-
 | 7 | `import pytest` without pytest | `ModuleNotFoundError: No module named 'pytest'` at import, not at test time | MEASURED |
 | 8 | `prof.export_chrome_trace(path)` | `TypeError: … takes 2 positional arguments but 3 were given` — a monkey-patch out of step with torch 2.13; use `prof.profiler.export_chrome_trace(path)` | MEASURED |
 | 9 | a wrong access that compiles cleanly | nothing — see below | {numref}`sec-the-routes-that-do-not-work-and-one-nobody-has-tried`, {numref}`sec-how-to-verify-any-of-this-yourself` |
+| 10 | same-tensor `st_tnsr` before/with `ld_tnsr` in the same BB (Pitfall #24A) | silent wrong result | source read — `tools/check_direct_kernels.sh` (GaudiRun @ `29d84a0`) |
+| 11 | uninitialised `%SP*` predicate on a store (Pitfall #24B) | silent wrong result — nested if-diamond miscompile | source read — same gate |
+| 12 | same-tensor intra-kernel `st_tnsr` → `ld_g` (Pitfall #23.1) | stale cache | source read — same gate |
+| 13 | 256B row/stream not respected for scalar stores (Pitfall #25) | lost writes across TPCs | source read — same gate |
+| 14 | scalar `st_g` in a multi-TPC kernel | lost writes — non-coherent 256B scalar-L1 false sharing; only 1-TPC kernels allowed | source read — same gate |
+| 15 | VLM spill regression vs baseline | silent perf loss | source read — `tools/tpc_vlm_spill_baseline.txt` |
+| 16 | MME operand base address not 128B-aligned (Pitfall #12) | guard rejects (`validate_mme_addr_128b`) | source read — `include/g2m/direct_mme.hpp:55-66` |
+
+(ev-direct-pitfalls)=
+### The direct-path pitfalls — source reads
+
+**source read** — `NatTuck/GaudiRun` @ `29d84a0`, `tools/check_direct_kernels.sh`: the gate's own
+comments name the checks: Pitfall #24A (same-tensor `st_tnsr` before/with `ld_tnsr` in the same
+BB), #24B (uninitialised `%SP*` predicate on a store — nested if-diamond miscompile), #23.1
+(same-tensor intra-kernel `st_tnsr` → `ld_g` stale-cache hazard), #25 (256B row/stream for scalar
+stores), scalar `st_g` forbidden in multi-TPC kernels ("Gaudi2 non-coherent 256B scalar-L1 false
+sharing; only strictly 1-TPC kernels allowed"), and the VLM spill baseline
+(`tools/tpc_vlm_spill_baseline.txt`). The disjoint-row contract is a comment in
+`tpc/kernels/dsv41_kv_row_copy_gaudi2.c:34` (vector loads do not forward from prior vector
+stores on overlapping physical rows).
+
+**Not measured here:** a kernel that exhibits each of these and observes the wrong result is the
+survey's proposed experiment ({doc}`/evidence/04-scal` {numref}`Evidence %s <ev-scal-unknown>`),
+**NOT RUN**.
 
 ---
 
@@ -1024,7 +1109,7 @@ Stated rather than omitted, per the manual's convention. Each entry says what wo
 | 7 | **The exact fixed per-launch term** | it is **not a constant**: {numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear` measures it as a **sublinear function of the emitted bundle count** — `a = 0.6706 + 8.8911 ns × bundles` over 65 arms, R² 0.9766; `a = 0.0531 × bundles^0.736`. The **1.26–16.4 µs** range this row used to carry, "at one point per TPC", was a **bundle-model complement, not a measurement** ({numref}`sec-how-many-tpcs-does-a-node-get-we-is-derived-not-chosen`). The cross-arm fit and the per-kernel size fits still disagree on the marginal slot rate (0.580 vs 0.544 ns) at the ~6 % level. **What stays open is the *mechanism*** — item 12 | a fit that identifies the second-order term (outer-loop / first-touch), a clock that can be pinned, or a disassembly that names the per-TPC overhead |
 | 8 | **Whether the bundle win generalises in wall time to the other kernel families** | **NOT MEASURED** — bundle ratios exist for 12 more kernels (up to 1.84×); only the fp4 kernel was timed | time the `lutptr` / `lut` arms |
 | 9 | **The TPC ELF encoding** | no `tpc-objdump`/`llvm-objdump` in the image. `.text` bytes per bundle are 21.3–23.1 across seven kernels (~22), consistent with a fixed-width bundle word plus a variable-length immediate extension — but that is **INFERRED** from byte counts | a disassembler |
-| 10 | **Whether the *silicon* can host two TPC contexts** | **INFERRED: no — but only the scheduler was tested directly.** What is MEASURED is that the runtime never co-schedules two independent TPC nodes, both wanting all 24 TPCs (34,702 kernel events, 0 overlapping intervals on any `tid`); whether the hardware could interleave two SPU contexts if a runtime asked it to is not observable from Python, and we found no way to force a second task onto a TPC | a Synapse C++ recipe with two TPC nodes whose `tpc_working_engines` overlap — the archived multi-node recipe harness (`Archive/by-date/2026-10-11/synapse_cpp/`) is the starting point. If it still serialises, "single-context" is a statement about the hardware; if it overlaps, about the GC's scheduler |
+| 10 | **Whether the *silicon* can host two TPC contexts** | **INFERRED: no — but only the scheduler was tested directly.** What is MEASURED is that the runtime never co-schedules two independent TPC nodes, both wanting all 24 TPCs (34,702 kernel events, 0 overlapping intervals on any `tid`); whether the hardware could interleave two SPU contexts if a runtime asked it to is not observable from Python, and we found no way to force a second task onto a TPC. **NARROWED at the descriptor level:** the direct-SCAL path's emitter (`src/direct_mme_emit.cpp:888-891`, `NatTuck/GaudiRun` @ `29d84a0`) says idle TPCs in a partitioned stage skip `tpc_cmd` and `eng_barrier` "so concurrent kernels on disjoint TPC partitions run in full hardware parallelism without draining each other" — a **source read**, and the scheduler's behaviour is a property of the GC's dispatch, not necessarily the silicon. **NOT MEASURED** on our hardware | a Synapse C++ recipe with two TPC nodes whose `tpc_working_engines` overlap — the archived multi-node recipe harness (`Archive/by-date/2026-10-11/synapse_cpp/`) is the starting point. If it still serialises, "single-context" is a statement about the hardware; if it overlaps, about the GC's scheduler. Or a direct plan with two `add_tpc_grid` calls (`tpc_start=0,tpcs=12` and `tpc_start=12,tpcs=12`) measuring union vs sum ({doc}`/evidence/04-scal` {numref}`Evidence %s <ev-scal-unknown>` item 3) |
 | 11 | **The split pattern — is a TPC's index-space slice contiguous or strided?** | **UNKNOWN** — not observable from the trace, which gives per-TPC durations and not addresses | a kernel that writes its slice's first index-space offset into a per-TPC output element, then reads the 24 values back |
 | 12 | **Why the per-launch term scales with the emitted bundle count at all** | **UNKNOWN** — {numref}`sec-the-per-launch-term-is-a-bundle-law-and-it-is-sublinear` measures the *relationship* (sublinear, exponent 0.736) and the *causal variable* (bundles, by 15 matched scheduler pairs with `WE` fixed), but **not** the mechanism. I-fetch, I-cache, loop setup, prologue cost and a per-bundle decode cost are all consistent with the data; none is tested | a counter or a disassembly that separates fetch from issue, or an arm that moves the bundle count at constant `.text` bytes |
 
@@ -1042,7 +1127,7 @@ hash it feeds in is 0 ({numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind
 | # | UNKNOWN | status | what would settle it |
 |---|---|---|---|
 | 1 | **Whether an enabled disk recipe cache can be combined with a colon-separated `GC_KERNEL_PATH`** | **answered: no, on this stack** — exit 134, and the trigger is a bridge-side `is_file` constraint (`scripts/env_flags.yaml:43–47` → `env_flags_impl.cpp:394–396`) that contradicts the flag's own documented meaning. Whether that is a defect fixed in a later release is **UNKNOWN** | a later bridge build, or a build with `GC_KERNEL_PATH`'s constraint relaxed, then the {numref}`sec-the-sharp-edge-the-disk-cache-s-key-is-blind-to-your-library` matrix re-run |
-| 2 | **What MMIO `0x538` controls** — the kernel prologue's `ld_l mmio %S0, 0x538` / `or.i32 %S0, %S0, 0x1000000` / `st_l mmio 0x538, %S0` (listing lines 8–21) | **UNKNOWN** — no header, no vendor statement found; it is compiler-generated, not source-generated | a TPC ISA document, or a disassembly that names the register |
+| 2 | **What MMIO `0x538` controls** — the kernel prologue's `ld_l mmio %S0, 0x538` / `or.i32 %S0, %S0, 0x1000000` / `st_l mmio 0x538, %S0` (listing lines 8–21) | **ANSWERED — it is `kernel_config`.** The register table in the vendored `tpc_regs.h:1457` has `{ 0x538, 0x1040482, 1 }, // kernel_config`, and the bit fields are in `tpc_non_tensor_descriptor_regs.h:187-200`: bit 0 `small_vlm`, bit 1 `aso_evict_l0`, bits 2–7 `num_valid_srfs`, bits 8–15 `rd_rate_limit_rst_token`, bits 16–23 `wr_rate_limit_rst_token`, bit 24 `irf_32bit_compatibility`. The reset value `0x1040482` decodes to `small_vlm=0 aso_evict_l0=1 num_valid_srfs=32 rd=4 wr=4 irf_32bit_compatibility=1`; the prologue's `or 0x1000000` sets bit 24. **Header decode, not a device measurement** — `examples/04-scal/01_descriptor_layout.cpp` prints the decode and `examples/02-tpc/run_lane_probe.sh` greps the listing for `0x538`. See {doc}`/04-scal` {numref}`sec-scal-the-descriptor-layer` and {doc}`/evidence/04-scal` {numref}`Evidence %s <ev-scal-descriptor>` | — **answered** (header decode) |
 | 3 | **Whether a partial block writes past the tensor** ({numref}`sec-a-gate-that-cannot-fail-is-decoration`) | **UNKNOWN** — outputs are right for 64/100/256/1000/1048576, and the glue has no tail guard; `maxSizes` was not read back | a `maxSizes` dump at a length that is not a multiple of 256, or a canary element after the tensor |
 | 4 | **Whether five `recipeId`s over five identical eager launches mean five compiles** ({numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`) | **UNKNOWN** — a `recipeId` count is not a compile count. Note that the disk cache does **not** help here: it is not written on the eager path at all (a gate run with the cache enabled and populated-capable wrote zero recipes), so a "populated cache" is not the instrument | a compile counter, or a lazy-mode run where a single region recipe is reused |
 | 5 | **Whether one library can hold several kernels end to end** (and whether `--rename-section .data=.rodata` matters) | **not investigated** — the entry points are a dispatch table, so the shape says yes, but this chapter built one kernel; both section forms link and run | a second kernel in the same library and namespace, then {numref}`sec-the-guid-is-the-device-event-s-name-read-it-do-not-infer-it`'s trace check on both |

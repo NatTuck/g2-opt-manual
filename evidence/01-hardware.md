@@ -21,13 +21,18 @@ The engine counts across the corpus, the compiler's own HAL numbering, the event
 traces whose device events carry *different* device labels use the *identical* tid block. That is
 why the windows are reliable, and it is also why they are not a property of "device 0".
 
-**The compiler's own HAL agrees with these counts, in its own numbering.** `Gaudi2HalReader::getNumMmeEnginesOnDcore()`
-returns **1**, so four DCOREs give **4 MME engines** — the same number as the tid windows and the
-driver's `GAUDI2_NUM_MME`. Two neighbouring getters read differently and must not be confused with it:
-`getNumMmeEngines()` and `getNumMmeCoresPerEngine()` both return **2**, i.e. two *cores per engine*
-(eight cores in total), and `getNumTpcEnginesOnDcore()` returns **6** (⇒ 24 TPCs). **So "4 MME" is an
-engine count and "8" would be a core count** — and a claim of "24 MME cores" is the TPC count leaking
-into the MME row. **source read** (shipped 1.24.2 `libSynapse.so`).
+**The compiler's own HAL agrees with these counts, in its own numbering.**
+`Gaudi2HalReader::getNumMmeEnginesOnDcore()` returns **1**, so four DCOREs give **4 MME sites**.
+The "4 MME" is the tid count, not an engine count. `Gaudi2HalReader::getNumMmeEngines()` returns **2** and
+`getNumMmeCoresPerEngine()` returns **2**, i.e. **2 engines × 2 cores = 4 MME cores**; the trace
+shows **4 MME tids**, one per core, and `getNumMmeEnginesWithSlaves()` returns
+`getNumMmeEngines() * 2 = 4` (the two engines plus their two slaves). `getNumMmeEnginesOnDcore()`
+returns **1**, so four DCOREs give **4** MME sites — and the SCAL config lists the two MME engines
+by name (`DCORE0_MME_0`, `DCORE2_MME_0`). `getNumTpcEnginesOnDcore()` returns **6** (⇒ 24 TPCs).
+**So "4 MME" is a count of cores/tids and of engine sites; the engine count is 2** — and a claim of
+"24 MME cores" is the TPC count leaking into the MME row. The vendor block diagram's "2×MME" is
+therefore right about the engines, while the tid windows (4) are right about the cores.
+**source read** (shipped 1.24.2 `libSynapse.so`; the 1.16 `hal.h:65-66,90` gives the same constants).
 
 **MEASURED** — every device event also carries Synapse's own engine label in
 `args["HW event name"]`. Coverage is **98.85 %**, and it agrees with the tid windows on **100 %**
@@ -72,13 +77,32 @@ The engine composition of real recipes, the handle counts, one dump reproduced i
 all, which is why the marker's 98.85 % coverage is not a limitation — the missing 1.15 % is
 exactly the host bookkeeping, and "no engine" is the correct answer for it.
 
-Of **4,765** distinct recipe handles across the corpus:
+**The aggregation unit is one `recipeHandle` within one trace.** A handle id is a per-process
+pointer, so it must never be pooled across traces (the same document that reports this also shows
+the dominant decode recipe carrying a *different* handle in every rank). Counting **handle
+instances, per trace**, over the 141-trace corpus (**8,698** handles):
 
-| engines present in the recipe | handles |
-|---|---|
-| exactly 1 | **3,301** |
-| exactly 2 | **475** |
-| **all 3** | **989** |
+| engines present in the recipe | handles | % handles |
+|---|---:|---:|
+| TPC only | 7,137 | 82.05 |
+| DMA only | 207 | 2.38 |
+| TPC + MME | 261 | 3.00 |
+| TPC + DMA | 78 | 0.90 |
+| MME + DMA | 26 | 0.30 |
+| **TPC + MME + DMA** | **989** | **11.37** |
+| **MME only** | **0** | 0.00 |
+| **total** | **8,698** | 100.00 |
+
+By count of engines: **7,344** single-engine, **365** two-engine, **989** three-engine.
+
+**Correction (2026-12-24).** This entry previously read **4,765** handles (3,301 / 475 / 989).
+That was a **pooling artifact**: the archived `recipes.json` reduction keyed a *global* dict by
+handle id across all 141 traces, so 1,393 of the 4,765 keys were a handle id reused in more than
+one trace (the sentinel `"0"` alone appears in all 141), and the rest are one row per
+trace-handle. The per-trace reduction is the valid one: **8,698** handle instances. The
+three-engine count is 989 either way (by coincidence of the reduction — the 989 pooled keys are
+the 989 per-trace instances). **MEASURED** (recomputed from
+`Archive-2026-10-11/engine-map/recipes.json` and `by-date/2026-10-11/recipe_engines/per_trace_recipes.json`).
 
 **MEASURED.** One observed example, a recipe built from two independent ops in one
 `torch.compile(fullgraph=True)` region — nine nodes, **DMA ×3, MME ×3, TPC ×1**, plus two
@@ -120,7 +144,7 @@ The basis for every row of the memory table, the SRAM and TPC-local-memory citat
 |---|---|---|---|
 | **HBM2E** | **96 GiB per HPU** | per card | **MEASURED** |
 | **SRAM** | **48 MiB** (Gaudi 2) | on-die, **shared** — compiler-scheduled slicing of MME operands (**{doc}`01-hardware`**) | **source read** |
-| **TPC local memory** | **1 KB scalar + 80 KB vector** | **per TPC core, private** | **ASSUMED** (vendor documentation) |
+| **TPC local memory** | **16 KiB scalar + 80 KiB vector** (the compiler's `MAX_SLM 16384` / `MAX_VLM 81920`; the vendor guide says 1 KB scalar, the compiler is what allocates) | **per TPC core, private** | **source read** (`tpc-clang -dM -E`, {numref}`Evidence %s <ev-lane-id>`) |
 | **TPC instruction cache** | **64 KiB** | **per TPC core, private** | **source read** (shipped 1.24.2 `libSynapse.so`: `Gaudi2HalReader::getTPCICacheSize` returns `0x10000`) |
 | **TPC data cache** | **32 lines**; the line size is the 128 B alignment attribute, so **4 KiB if so** | **per TPC core, private** | **source read** (`getDCacheLineNr` = `0x20`) / **INFERRED** for the byte size |
 | **L1 / L2 data cache** | — | **there is none between HBM and SRAM** | **ASSUMED** (vendor documentation) |
@@ -468,6 +492,22 @@ The gotchas — the directory that must exist, the dot-directory a glob skips, t
 | **`LOG_LEVEL_ALL=2` alone** | per-recipe arc jobs naming the engines: `(for 0[TPC])`, `(for 1[MME])`, `(for 2[DMA])` — the cheapest independent confirmation | same example, second half |
 | **the SynapseAI C++ API** | build and launch a graph yourself; enumerate the recipe's launch tensors; read the GC's own node-type GUID table | [`synapse_cpp_minimal.cpp`](../examples/01-hardware/synapse_cpp_minimal.cpp) |
 
+**MEASURED on device (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver
+`1.24.2-52a555d`, `synDriverGetVersion` `1.24.2.79e284b` — module 6): `synapse_cpp_minimal.cpp` runs and its
+GEMM is bit-exact.** `max |C - A*B| = 0` for the non-square M=64, K=48, N=80 test (C[0,0] = 118.5),
+with the CPU reference computed in the program. Two API details the run confirmed:
+
+- **The tensor-creation pattern matters.** The older `synTensorDescriptor` + `synTensorCreate(&t,
+  &d, sec, 0)` form compiles and the graph compiles, but `synLaunch` then fails with **synStatus 30
+  (`synFailedSectionValidation`)**. The working sequence is `synTensorHandleCreate` →
+  `synTensorSetGeometry` → `synTensorSetDeviceDataType` → per-tensor `synSectionCreate` +
+  `synSectionSetPersistent(true)` + `synTensorAssignToSection`, and the launch binds by **tensor id**
+  from `synTensorRetrieveIds` with flags `0` (not `SYN_FLAGS_TENSOR_NAME`). The example now uses
+  this sequence.
+- **The recipe's workspace must be allocated and passed.** `synWorkspaceGetSize` returns 256 bytes
+  for this graph; `synLaunch` takes that workspace address.
+
+Run it with `tools/run_examples.sh` (or compile the file per its header and run it on a module).
 ---
 
 (ev-sram-aperture)=
@@ -594,8 +634,9 @@ The 32-bit TPC pointer, the listing it compiles to, and the silent aliasing that
 
 `-0x2f00000` is the signed 32-bit reading of `0xFD100000` — the low half of the address. `0x1000ffff`
 was **silently discarded**, and the emitted ops are **local-memory**, not global. Because TPC local
-memory is 1 KiB scalar + 80 KiB vector, the offset **aliases** (`0xFD100000 mod 0x20000 == 0` → local
-offset 0, the kernel's own scalar state). **The round trip genuinely holds — at the wrong address.**
+memory is 16 KiB scalar + 80 KiB vector, the offset **aliases** (`0xFD100000 mod 0x20000 == 0` →
+local offset 0, the kernel's own scalar state; the local aperture is 128 KiB). **The round trip
+genuinely holds — at the wrong address.**
 In the run behind this section the readback returned a value a *previous process* had left there, so
 the probe reported success. It then faulted the engine asynchronously **while every Synapse call in
 the run returned `synSuccess (0)`**. **MEASURED**

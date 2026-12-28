@@ -319,6 +319,11 @@ one engine each, each its own `torch.compile` region, called from an **uncompile
 | `recipe_chain_demo.py:68:tpc_block` | `1/0` | 63742 | `graph_0001_…` | `fused_kernel_…×1` | **TPC 0.057 ms** |
 | `recipe_chain_demo.py:76:dma_block` | `2/0` | 61405 | `graph_0002_…` | `DmaMemcpy×1, add_fwd_bf16×1` | **DMA 0.069 ms**, TPC 0.045 |
 
+`attribute_chain.py` also has a `--selftest` (CPU-only): it builds a synthetic trace + spec +
+dumps triple, checks the chain attributes the MME time to the right source line and returns 0,
+then removes the `Torch-Compiled Region` spans and checks the preflight **refuses** the HPU-only
+trace and returns 1. **MEASURED** in this container (`tools/run_examples.sh` runs it).
+
 `attribute_chain.py` prints that table and then **verifies it**: each block's dominant engine,
 measured, is compared against the engine the code was written to use. It passes.
 
