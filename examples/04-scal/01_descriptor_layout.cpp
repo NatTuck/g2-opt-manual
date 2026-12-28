@@ -102,6 +102,8 @@ int main() {
           "sizeof(block_tpc_non_tensor_descriptor) == 212");
     check(offsetof(block_tpc_non_tensor_descriptor, kernel_config) == 48,
           "kernel_config offset == 48");
+    check(sizeof(block_tpc) == 4096, "sizeof(block_tpc) == 4096 (the register window)");
+    check(offsetof(block_tpc_non_tensor_descriptor, srf) == 60, "srf offset == 60");
     check(offsetof(block_tpc, tpc_cmd) == 3476, "tpc_cmd offset == 3476");
     check(offsetof(block_tpc, tpc_execute) == 3480, "tpc_execute offset == 3480");
     check(c._raw == 0xau, "dcache|tcache invalidate == 0xa");

@@ -144,7 +144,7 @@ The basis for every row of the memory table, the SRAM and TPC-local-memory citat
 |---|---|---|---|
 | **HBM2E** | **96 GiB per HPU** | per card | **MEASURED** |
 | **SRAM** | **48 MiB** (Gaudi 2) | on-die, **shared** — compiler-scheduled slicing of MME operands (**{doc}`01-hardware`**) | **source read** |
-| **TPC local memory** | **16 KiB scalar + 80 KiB vector** (the compiler's `MAX_SLM 16384` / `MAX_VLM 81920`; the vendor guide says 1 KB scalar, the compiler is what allocates) | **per TPC core, private** | **DECODE** (`tpc-clang -dM`) |
+| **TPC local memory** | **16 KiB scalar + 80 KiB vector** (the compiler's `MAX_SLM 16384` / `MAX_VLM 81920`; the vendor guide says 1 KB scalar, the compiler is what allocates) | **per TPC core, private** | **source read** (`tpc-clang -dM -E`, {numref}`Evidence %s <ev-lane-id>`) |
 | **TPC instruction cache** | **64 KiB** | **per TPC core, private** | **source read** (shipped 1.24.2 `libSynapse.so`: `Gaudi2HalReader::getTPCICacheSize` returns `0x10000`) |
 | **TPC data cache** | **32 lines**; the line size is the 128 B alignment attribute, so **4 KiB if so** | **per TPC core, private** | **source read** (`getDCacheLineNr` = `0x20`) / **INFERRED** for the byte size |
 | **L1 / L2 data cache** | — | **there is none between HBM and SRAM** | **ASSUMED** (vendor documentation) |
@@ -634,9 +634,9 @@ The 32-bit TPC pointer, the listing it compiles to, and the silent aliasing that
 
 `-0x2f00000` is the signed 32-bit reading of `0xFD100000` — the low half of the address. `0x1000ffff`
 was **silently discarded**, and the emitted ops are **local-memory**, not global. Because TPC local
-memory is 16 KiB scalar + 80 KiB vector (96 KiB = `0x18000`), the offset **aliases**
-(`0xFD100000 mod 0x10000 == 0` → local offset 0, the kernel's own scalar state; the same is true
-mod `0x20000`, the 128 KiB local aperture). **The round trip genuinely holds — at the wrong address.**
+memory is 16 KiB scalar + 80 KiB vector, the offset **aliases** (`0xFD100000 mod 0x20000 == 0` →
+local offset 0, the kernel's own scalar state; the local aperture is 128 KiB). **The round trip
+genuinely holds — at the wrong address.**
 In the run behind this section the readback returned a value a *previous process* had left there, so
 the probe reported success. It then faulted the engine asynchronously **while every Synapse call in
 the run returned `synSuccess (0)`**. **MEASURED**

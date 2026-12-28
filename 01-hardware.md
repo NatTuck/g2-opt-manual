@@ -925,8 +925,8 @@ ld_l  %S1, -0x2f00000
 
 `-0x2f00000` is the signed 32-bit reading of `0xFD100000` — the low half of the address.
 `0x1000ffff` was **silently discarded**, and the emitted ops are **local-memory**, not global.
-Because TPC local memory is 16 KiB scalar + 80 KiB vector (96 KiB = `0x18000`), the offset
-**aliases** (`0xFD100000 mod 0x10000 == 0` → local offset 0, the kernel's own scalar state). **The round trip
+Because TPC local memory is 16 KiB scalar + 80 KiB vector, the offset **aliases**
+(`0xFD100000 mod 0x20000 == 0` → local offset 0, the kernel's own scalar state). **The round trip
 genuinely holds — at the wrong address.** In the run behind this section the readback returned a
 value a *previous process* had left there, so the probe reported success. It then faulted the engine
 asynchronously **while every Synapse call in the run returned `synSuccess (0)`**.

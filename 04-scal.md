@@ -24,7 +24,7 @@ graph compiler on the hot path.
 > answered five of the survey's experiments (the anchor, the 2 KiB SRAM reservation, the SOB
 > credit, PDMA, the MME descriptor); the rest of the 26 proposed experiments (what
 > `kernel_config` costs, whether TPC partitions overlap, what the tick profiler costs, what a
-> direct EDMA copy needs) are still unrun and recorded in
+> direct EDMA copy needs) are still mostly unrun (one is partially answered) and recorded in
 > {numref}`Evidence %s <ev-scal-unknown>`. Do not read an
 > interface fact as a measured performance claim.
 
@@ -319,8 +319,8 @@ submission, the direct-TPC lane-id launch, a PDMA round trip, a hand-built MME G
 answered five of the direct-SCAL survey's 26 proposed experiments — the anchor's necessity, the
 2 KiB SRAM reservation, the SOB credit, the PDMA round trip, and the hand-built MME descriptor.
 The rest — the cost of `kernel_config`, whether disjoint TPC partitions overlap, the tick
-profiler's overhead, the sync-manager ceiling, what a direct EDMA dispatch needs — are **not
-run**. The full register, with what
+profiler's overhead, the sync-manager ceiling, what a direct EDMA dispatch needs — are mostly
+**not run** (the ring-budget boundary is partially answered). The full register, with what
 would settle each, is {numref}`Evidence %s <ev-scal-unknown>`.
 
 **Source reads, the config diff, and the UNKNOWN register:** {doc}`evidence/04-scal`.

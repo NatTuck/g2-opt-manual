@@ -110,14 +110,15 @@ int main(int argc, char** argv) {
     ss << f.rdbuf();
     std::string text = strip_comments(ss.str());
 
-    bool barrier = false;
+    bool barrier = true;
     std::printf("== tpc_barrier_in_sram ==\n");
-    if (find_bool(text, "tpc_barrier_in_sram", &barrier))
+    const bool have_barrier = find_bool(text, "tpc_barrier_in_sram", &barrier);
+    if (have_barrier)
         std::printf("tpc_barrier_in_sram = %s  -> SCAL reserves %s of SRAM\n",
                     barrier ? "true" : "false", barrier ? "0x800 (2 KiB)" : "0 bytes");
     else
         std::printf("tpc_barrier_in_sram not found (default is true -> 2 KiB)\n");
-    check(!barrier, "tpc_barrier_in_sram is false (0 bytes reserved)");
+    check(have_barrier && !barrier, "tpc_barrier_in_sram is present and false (0 bytes reserved)");
 
     std::printf("\n== control_cores_memory_pools ==\n");
     const std::string pools_txt = section_after(text, "control_cores_memory_pools");

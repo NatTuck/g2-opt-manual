@@ -129,20 +129,23 @@ SOB write add 1 credit as read?") — **answered: yes**.
 
 **The ring-budget boundary (MEASURED 2026-12-28, module 6).** `06_ring_submit.cpp` also probes
 the ring's limits with three fresh-ring submissions (each `set_commands_buffer` resets
-`current_pi` to 0, printed), polling the hardware counter directly (a
-`scal_host_fence_counter_wait` threshold is not a per-submission delta):
+`current_pi` to 0, printed):
 
 - a submission of `ring − 512` bytes (`pi = 65024`) advances the counter — the direct path's
   `ring − 512` budget is usable;
 - a submission of `ring − 256` bytes (`pi = 65280`) also advances it — the 512 is a software
   margin, not a hardware limit;
-- `pi = 2 * ring` (`131072`) **does not fire** — consistent with the stream masking `pi` to the
-  ring (a scratch probe also showed `pi = ring + 256` firing the 256-byte block at offset 0,
-  while `pi = 2 * ring` did not).
+- `pi = 2 * ring` (`131072`) **does not fire** — consistent with `pi` being masked to the ring.
 
 `scal_stream_submit` returns 0 for all three; the distinction is whether the hardware counter
 advances. (The exact `pi = ring` case is not asserted: in isolation it does not fire, in a
 sequence it can, so the demo asserts only the reproducible facts above.)
+
+**`scal_host_fence_counter_wait` is a delta wait** (MEASURED 2026-12-28, module 6): each call adds
+`num_credits` to the fence's `request_counter` and blocks until `ctr >= request_counter`. A second
+`wait(1)` with no new submission therefore times out (`rc −2`, `ctr` unchanged), and a
+`wait(1)` after a second submission succeeds. So `wait(f, 1, …)` really does wait for one new
+credit; it is not an absolute threshold.
 
 The handle and the pool lookups (`src/direct_mme.cpp:714-723`): `scal_get_handle_from_fd`,
 `scal_get_stream_handle_by_name(scal, "mme_attention0", &stream)`,

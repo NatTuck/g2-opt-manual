@@ -195,26 +195,20 @@ int main(int argc, char** argv) {
     // `pi` is a CUMULATIVE producer index that the stream masks to the ring
     // (`pi & (ring - 1)`), and a single submission's command buffer must fit in
     // the ring. The direct path keeps a `ring - 512` software margin (kOwnBudget).
+    // `scal_host_fence_counter_wait(f, n, us)` is a DELTA wait: it adds n to the
+    // fence's request counter and blocks until the hardware counter reaches it,
+    // so each call below waits for exactly one new credit.
     // We probe three submissions, each in a FRESH ring buffer (`set_commands_buffer`
-    // resets current_pi to 0 — printed below), and poll the hardware counter
-    // directly (`scal_host_fence_counter_wait` takes a threshold, not a delta):
-    //   * a block of ring - 512 bytes  -> the counter advances (the budget)
-    //   * a block of ring - 256 bytes  -> the counter advances (the 512 is a margin)
-    //   * pi = 2 * ring (masked to 0)  -> the counter does NOT advance: the stream
-    //                                     masks pi to the ring, so a submission past
-    //                                     the ring wraps to nothing
+    // resets current_pi to 0 — printed below):
+    //   * a block of ring - 512 bytes  -> fires (the budget)
+    //   * a block of ring - 256 bytes  -> fires (the 512 is a margin)
+    //   * pi = 2 * ring                -> does NOT fire (pi wraps: the stream masks
+    //                                     it to the ring, so the block at offset 0
+    //                                     is the only thing that would run)
     {
-        auto wait_ctr = [&](uint64_t target, uint64_t timeout_us) -> bool {
-            const auto deadline = std::chrono::steady_clock::now() +
-                                  std::chrono::microseconds(timeout_us);
-            if (!finfo.ctr) return false;
-            while (*finfo.ctr < target) {
-                if (std::chrono::steady_clock::now() >= deadline) return false;
-            }
-            return true;
-        };
-        // Submit `block` bytes of NOPs + an LBW in the last aligned slot, with the
-        // given cumulative `pi`. Returns 0 if the fence counter advanced.
+        // A buffer stays owned by the stream until the NEXT set_commands_buffer, so a
+        // ring freed earlier is only released after its successor is installed.
+        scal_buffer_handle_t stale = nullptr;
         auto run_block = [&](uint32_t block, uint32_t pi, const char* what) -> int {
             if (block < cmd_align || block > ring) return -1;
             scal_buffer_handle_t cb = nullptr;
@@ -226,6 +220,7 @@ int main(int argc, char** argv) {
                 scal_free_buffer(cb);
                 return -1;
             }
+            if (stale) { scal_free_buffer(stale); stale = nullptr; }
             scal_stream_info_t sinfo2{};
             const unsigned pi_after_set =
                 scal_stream_get_info(stream, &sinfo2) == SCAL_SUCCESS ? sinfo2.current_pi : 0u;
@@ -254,20 +249,26 @@ int main(int argc, char** argv) {
             __sync_synchronize();
             const uint64_t before = finfo.ctr ? *finfo.ctr : 0ull;
             int r = scal_stream_submit(stream, pi, sub_align);
-            const bool fired = (r == SCAL_SUCCESS) && wait_ctr(before + 1, 2000000);
+            // Wait for ONE new credit (delta), bounded by a 2 s timeout.
+            if (r == SCAL_SUCCESS) r = scal_host_fence_counter_wait(fence, 1, 2000000);
             const uint64_t after = finfo.ctr ? *finfo.ctr : 0ull;
-            scal_free_buffer(cb);
-            std::printf("  %-28s block=%u pi=%u (current_pi after set=%u): ctr %llu -> %llu\n",
+            std::printf("  %-28s block=%u pi=%u (current_pi after set=%u): ctr %llu -> %llu, wait rc=%d\n",
                         what, block, pi, pi_after_set, (unsigned long long)before,
-                        (unsigned long long)after);
-            return fired ? 0 : -1;
+                        (unsigned long long)after, r);
+            // Hand the buffer to `stale` so it is freed after the next
+            // set_commands_buffer replaces it (on a timeout the stream may still own it).
+            stale = cb;
+            return r == SCAL_SUCCESS ? 0 : -1;
         };
         int rc512 = run_block(ring - 512, ring - 512, "ring - 512 (the budget)");
         check(rc512 == 0, "a submission of ring - 512 bytes advances the fence counter");
         int rc256 = run_block(ring - 256, ring - 256, "ring - 256");
         check(rc256 == 0, "a submission of ring - 256 bytes also advances it (the 512 is a software margin)");
-        int rcwrap = run_block(256, 2 * ring, "pi = 2 * ring (masked)");
-        check(rcwrap != 0, "pi = 2 * ring is masked to 0 and does not fire");
+        int rcwrap = run_block(256, 2 * ring, "pi = 2 * ring");
+        check(rcwrap != 0, "pi = 2 * ring does not fire (pi is masked to the ring)");
+        // Restore the original ring before freeing the last probe buffer.
+        scal_stream_set_commands_buffer(stream, cmdbuf);
+        if (stale) scal_free_buffer(stale);
     }
 
     scal_free_buffer(cmdbuf);
