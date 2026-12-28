@@ -9,10 +9,10 @@ cites. Every number in the main chapter has a pointer here.
 it surveys. Most of it is a **source read** or a **header decode** — a read out of a named file.
 A first set of on-device probes has since been run on a real Gaudi 2 (2026-12-24, Synapse 1.24.2,
 `habanalabs-graph 1.24.2-481`, driver `1.24.2-52a555d`,
-module 6): the device probe, the minimal ring submission, a direct-SCAL TPC launch, and a PDMA
-round trip — which **answered four of the survey's 25 experiments** (#5 anchor, #10 the 2 KiB
-SRAM reservation, #20 the SOB credit, #24 PDMA). The remaining experiments are still **not run**
-and are recorded in
+module 6, and 2026-12-28): the device probe, the minimal ring submission, a direct-SCAL TPC
+launch, a PDMA round trip, and a hand-built MME GEMM — which **answered five of the survey's 25
+experiments** (#5 anchor, #10 the 2 KiB SRAM reservation, #20 the SOB credit, #24 PDMA, #26 the
+hand-built MME descriptor). The remaining experiments are still **not run** and are recorded in
 {numref}`Evidence %s <ev-scal-unknown>`.
 
 **Provenance policy for this file.** Source reads into the GaudiRun runtime cite
@@ -413,7 +413,7 @@ compute engines `DCORE0_EDMA_0/1`, `DCORE1_EDMA_0/1`, `DCORE2_EDMA_0` per the ve
   `block_axuser`, 4 words of padding, then a 144-byte `block_dma_core_ctx`. Its register window is
   `DMA_BLOCK_BASE 0xB000` + `ctx_axuser` at 0x800 → `ctx` at **0xB860**; `ctx.commit` at
   **0xB8EC**, `ctx.wr_comp_wdata` at **0xB8C4**, `ctx.src_base_lo` at **0xB8D8**,
-  `ctx.dst_base_lo` at **0xB8E0** (computed from the vendored `dma_core_ctx_regs.h`).
+  `ctx.dst_base_lo` at **0xB8E0** (computed from the vendored `dma_core_ctx_regs.h` / `dma_core_regs.h`).
 - **The descriptor generator** (`dma_descriptor_generator.cpp`) sets `src_tsize_0` = dim-0 bytes,
   `src_tsize_1..4` = dims in elements, `*_stride_*` = bytes, `src/dst_offset_*` and
   `src/dst_base_*` from the ROI, and for a transpose `te_numrows` and `ctrl.transpose`/`dtype`.
@@ -491,14 +491,87 @@ proposes skipping the anchor and seeing what fails. **NOT RUN.**
 The packet's shape is printed by `examples/04-scal/02_packets_layout.cpp` (16 bytes, `ctl =
 0x3110000` for a timestamp packet with `op=1`, `weakly_ordered=1`).
 
+**MEASURED (2026-12-28, module 6):** `examples/04-scal/08_mme_gemm.cpp` emits a `PACKET_MSG_LONG`
+`op=1` before and after a hand-built MME descriptor and reads the two HBM words back. Both are
+nonzero and ordered (`delta = 56 ticks = 1.12 µs` at 49.97681 MHz on the measured run), so the
+50 MHz timestamp write is real on this hardware. The `< 1%` overhead claim is still a project
+claim, not measured here.
+
+---
+
+(ev-scal-mme)=
+## The MME descriptor on silicon — a hand-built GEMM
+
+**MEASURED (2026-12-28, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver `1.24.2-52a555d` —
+module 6): a hand-built 182-dword MME descriptor dispatched from a bare SCAL ring computes a
+bit-exact BF16 GEMM.** `examples/04-scal/08_mme_gemm.cpp` builds the descriptor by field name
+from the vendored `block_mme_ctrl_lo` register structs, writes it as one `PACKET_WREG_BULK` at
+`0xB008` followed by `cmd` (`0xB004`) = `0x3ff` and a terminating `PACKET_NOP` (`swtc=1`),
+dispatches it to `SCAL_MME_COMPUTE_GROUP` on the `mme_attention0` stream, and waits on the host
+fence. For `C[16,512] = A[16,256] @ B[256,512]` the read-back matched the CPU reference with
+**max |C − A·B| = 0 (0 of 8192 elements differ)**. The fence fired from the descriptor's own
+sync object (`arch_sync_obj_addr0`/`val0` = `0x80000001`), not from a separate packet: the
+host fence counter went 0 → 1 with no `PACKET_MSG_LONG` credit write in the program.
+
+**The descriptor is exactly 182 words = 728 bytes.** `sizeof(block_mme_ctrl_lo)` is 4096 (the
+full register window); the descriptor spans `arch_base_addr` (offset 8) through the end of
+`arch_non_tensor_end` (offset 736): `736 − 8 = 728 = 182 × 4`. `08_mme_gemm.cpp` copies those
+182 words straight out of the register struct (`memcpy(words, (char*)&reg + 8, 182*4)`), so the
+layout is the hardware's, not hand-counted offsets.
+
+**The descriptor's shape** (the 4w1h BF16 GEMM from GaudiRun's
+`MmeTemplate::make_attn_pv_4w1h_single`, `src/direct_mme.cpp:331`, Apache-2.0):
+
+| field | value |
+|---|---|
+| `header_low.trans_a` / `trans_b` | `1` / `0` (A row-major `A[M,K]`, B row-major `B[K,N]`) |
+| `header_low.agu_reads_a` / `agu_reads_b` | `0x01` / `0x1e` |
+| `header_low.double_accums`, `store_en0` | `1`, `1` |
+| `header_low.data_type_in` / `data_type_cout` | `9` / `9` (BF16) |
+| `header_high.partial_height_loop_a/b` | `1` (M loop) / `2` (N loop) |
+| `eus_master` / `eus_slave` | `0x10759C3F` / `0x10359CBF` (4w1h crossbar) |
+| `arch_sync_obj_dw0` | `0x0001BF7F` (master waits for slave, `signalEn0`) |
+| `arch_sync_obj_addr0` | the host fence SOB address |
+| `arch_sync_obj_val0` / `val1` | `0x80000001` (+1 credit) |
+| `arch_non_tensor_end.rate_limiter` | `0x04040404` |
+| `cmd` (`0xB004`) | `0x3ff` |
+
+**The descriptor words are byte-identical to GaudiRun's template.** A CPU-only build of the
+struct-based descriptor against `make_attn_pv_4w1h_single`'s word array differed in 0 of 182
+words. **Source read** — `NatTuck/GaudiRun` @ `29d84a0`, `src/direct_mme.cpp:331-414`.
+
+**A `PACKET_MSG_LONG` with `op=1` writes a 50 MHz timestamp, and it reads back.** The same
+program puts one timestamp packet before the descriptor and one after (each `op=1`,
+`weakly_ordered=1`, `msg_barrier=0`, `addr` an HBM slot). The two words read back nonzero and
+ordered; on the measured run `delta = 56 ticks = 1.12 µs` at 49.97681 MHz. That is the direct
+path's tick-profiler instrument (`src/direct_mme_internal.hpp:127-138`), demonstrated on device
+for the first time here. **The overhead claim (`< 1%`) is still not measured.**
+
+**The anchor is required for the MME path too.** Without the anchor graph the direct MME
+dispatch's fence never fires (`scal_host_fence_counter_wait` rc −2) and the device reports a
+critical error requiring a restart — the same failure the TPC path shows
+({numref}`Evidence %s <ev-scal-anchor>`). The anchor runs one tiny Synapse graph with an MME
+node (`gemm`) and a TPC node (`add_fwd_bf16`).
+
+**The MME register headers are vendored.** `mme_ctrl_lo_regs.h`, `mme_address_descriptor_regs.h`,
+`mme_agu_core_regs.h`, `mme_tensor_regs.h`, `mme_non_tensor_descriptor_regs.h`,
+`mme_non_tensor_descriptor_start_regs.h`, and (for the EDMA decode below) `dma_core_ctx_regs.h`,
+`dma_core_regs.h`, `qman_cgm_regs.h` are byte-identical (sha256 verified) to
+`heyuanliu-intel/Intel_Gaudi3_Software` @ `6de1f66` → `specs/gaudi2/asic_reg_structs/`, the
+public mirror of the Gaudi 2 `specs/` tree, MIT (`COPYING.MIT`, `COPYING.md`).
+
+**A crash to avoid:** freeing a host buffer (`synHostFree`) while a `synMemCopyAsync` is still
+in flight kills the device with a critical error. The demo synchronises every upload before
+freeing the staging buffer.
+
 ---
 
 (ev-scal-unknown)=
 ## The UNKNOWN register — the survey's unrun experiments
 
-The direct-SCAL survey (`notes/gaudirun-scout-report.md` §3) proposes 23 experiments; two more
-(#24 PDMA, #25 EDMA) were added once the layer was probed. Four rows are **ANSWERED**, the rest
-are **UNKNOWN**, with what would settle each. The rows that bear on other
+The direct-SCAL survey (`notes/gaudirun-scout-report.md` §3) proposes 23 experiments; three more
+(#24 PDMA, #25 EDMA, #26 MME descriptor) were added once the layer was probed. Five rows are
+**ANSWERED**, the rest are **UNKNOWN**, with what would settle each. The rows that bear on other
 chapters are also listed there.
 
 | # | question | status | what would settle it |
@@ -528,6 +601,7 @@ chapters are also listed there.
 | 23 | Does the `tpc_cmd = 0xa` (vs 0xf) cache-invalidate default matter? | **UNKNOWN** | measure |
 | 24 | Does a hand-built PDMA H2D/D2H round trip carry bytes correctly? | **ANSWERED — YES** (MEASURED 2026-12-24): H2D then D2H of a 1024-byte pattern reads back identical; the two PDMA groups are independent queues, so one submission lets the D2H overtake the H2D ({numref}`Evidence %s <ev-scal-pdma>`) | done |
 | 25 | What does a hand-built EDMA (device DMA) copy need to fire a fence? | **UNKNOWN** — the descriptor layout and the compiler's EDMA program are decoded (a serialized `memcpy` recipe: register loads, `dst_tsize_0` last with `swtc=1`, `commit` supplied from the work-distribution context by `SCHED_DMA` + `WD_FENCE_AND_EXE`), but a direct-SCAL EDMA dispatch from a bare ring has not been made to fire a fence ({numref}`Evidence %s <ev-scal-edma>`) | build a direct EDMA dispatch and find what makes it commit |
+| 26 | Does a hand-built 182-dword MME descriptor compute a correct GEMM from a bare ring? | **ANSWERED — YES** (MEASURED 2026-12-28): a descriptor built by field name from `block_mme_ctrl_lo` and dispatched to `SCAL_MME_COMPUTE_GROUP` computed `C[16,512] = A[16,256] @ B[256,512]` with max abs diff 0 (bit-exact); the descriptor's own sync object fired the host fence; two `PACKET_MSG_LONG` `op=1` timestamps read back nonzero and ordered ({numref}`Evidence %s <ev-scal-mme>`) | done |
 
 ---
 

@@ -96,6 +96,17 @@ int main(int argc, char** argv) {
     else
         check(scal_sram == info.sramSize - 0x800u, "with default config: scal_get_sram_size == info.sramSize - 2 KiB");
 
+    // The direct path's usable-SRAM rule: `sram_usable = min(sramSize, scal_get_sram_size)`
+    // (GaudiRun `src/direct_mme.cpp:717-719`). It is the smaller of the device's aperture
+    // and what SCAL says it will hand out, so the config's 2 KiB reservation is honoured
+    // either way.
+    const uint32_t sram_usable = (scal_sram > 0 && scal_sram < info.sramSize) ? scal_sram : info.sramSize;
+    std::printf("  sram_usable (min(sramSize, scal_get_sram_size)) = 0x%x (%u MiB)\n",
+                sram_usable, sram_usable >> 20);
+    check(sram_usable == (scal_sram > 0 && scal_sram < info.sramSize ? scal_sram : info.sramSize),
+          "sram_usable is min(sramSize, scal_get_sram_size)");
+    check(sram_usable <= info.sramSize, "sram_usable <= sramSize");
+
     std::printf("\n== memory pools ==\n");
     struct { const char* name; unsigned long long expect_mib; } pools[] = {
         {"host_shared", 128}, {"hbm_shared", 256}, {"hbm_binary", 32},

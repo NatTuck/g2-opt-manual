@@ -22,6 +22,7 @@
 //     graph with both an MME node (`gemm`) and a TPC node (`add_fwd_bf16`), the same
 //     run_direct_anchor pattern the direct path uses. Without it, the direct TPC
 //     dispatch does not signal the fence and the device reports a critical error.
+//     Pass `--no-anchor` to run the negative control (the run is expected to fail).
 //   * **A TPC kernel needs no graph compile.** The .text section of the object is
 //     uploaded to hbm_binary; the descriptor points at it. The kernel's scalar
 //     parameters go in the descriptor's SRF registers (num_valid_srfs = 32).
@@ -214,12 +215,22 @@ static int run_anchor(synDeviceId dev, synStreamHandle stream) {
 }
 
 int main(int argc, char** argv) {
-    int module_id = argc > 1 ? std::atoi(argv[1]) : -1;
+    int module_id = -1;
+    const char* obj_arg = nullptr;
+    bool no_anchor = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--no-anchor") == 0) no_anchor = true;
+        else if (argv[i][0] == '-' && argv[i][1] == '-') {
+            std::fprintf(stderr, "unknown option %s\n", argv[i]);
+            return 1;
+        } else if (obj_arg == nullptr && std::strchr(argv[i], '.') != nullptr) obj_arg = argv[i];
+        else module_id = std::atoi(argv[i]);
+    }
     if (module_id < 0) {
         const char* v = std::getenv("HABANA_VISIBLE_MODULES");
         module_id = (v && *v) ? std::atoi(v) : 6;
     }
-    const std::string obj_path = argc > 2 ? argv[2] : "lane_id_kernel.o";
+    const std::string obj_path = obj_arg ? obj_arg : "lane_id_kernel.o";
 
     if (synInitialize() != synSuccess) return fail("synInitialize");
     synDeviceId dev = 0;
@@ -236,7 +247,13 @@ int main(int argc, char** argv) {
     if (synStreamCreateGeneric(&sstream, dev, 0) != synSuccess) return fail("synStreamCreateGeneric");
 
     // The anchor: one tiny Synapse graph so both engines have static recipe state.
-    if (run_anchor(dev, sstream) != 0) return fail("anchor graph");
+    // `--no-anchor` is the negative control: the direct dispatch below then never
+    // signals the fence and the device reports a critical error.
+    if (no_anchor) {
+        std::printf("  --no-anchor: skipping the anchor graph (negative control)\n");
+    } else {
+        if (run_anchor(dev, sstream) != 0) return fail("anchor graph");
+    }
 
     scal_handle_t scal = nullptr;
     if (scal_get_handle_from_fd((int)info.fd, &scal) != SCAL_SUCCESS || !scal)

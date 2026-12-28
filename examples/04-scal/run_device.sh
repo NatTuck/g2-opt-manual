@@ -13,8 +13,11 @@
 #                         it back, and compare the bytes. Also shows the failure when
 #                         both PDMA groups share one submission (they are independent
 #                         queues, so the D2H can overtake the H2D).
+#   08_mme_gemm           a hand-built 182-dword MME descriptor dispatched from a bare
+#                         ring: computes C = A @ B in BF16 and checks it bit-exact, and
+#                         reads back two PACKET_MSG_LONG op=1 50 MHz timestamps.
 #
-# Needs a device (SynapseAI + libscal). Exit 0 = all three programs passed their checks.
+# Needs a device (SynapseAI + libscal). Exit 0 = all four programs passed their checks.
 #
 # Usage:
 #   ./run_device.sh [module_id]
@@ -77,3 +80,15 @@ echo "== 07_pdma_copy (module $MODULE) =="
 echo
 echo "== 07_pdma_copy --single-submit (negative control: the D2H races the H2D) =="
 "$out/07_pdma_copy" "$MODULE" --single-submit
+
+echo
+echo "== building 08_mme_gemm =="
+"$CXX" -std=c++17 -O2 \
+    -I headers/hcl -I headers/hl-thunk -I headers/synapseai-core -I headers/compat \
+    -I /usr/include/habanalabs \
+    08_mme_gemm.cpp \
+    -L /usr/lib/habanalabs -lSynapse -lscal \
+    -o "$out/08_mme_gemm"
+
+echo "== 08_mme_gemm (module $MODULE) =="
+"$out/08_mme_gemm" "$MODULE"

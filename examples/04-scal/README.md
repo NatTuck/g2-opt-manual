@@ -5,12 +5,12 @@ descriptor and packet formats, the resource partition, and the sync-manager budg
 
 **Four CPU-only programs** — `g++ -std=c++20`, no device, no SynapseAI install — are the in-tree
 evidence for the programming-model facts in the chapter: the numbers below are printed by the
-programs, not copied from a note. **Three on-device probes** (`05`, `06`, `07`) reach a real device
+programs, not copied from a note. **Four on-device probes** (`05`, `06`, `07`, `08`) reach a real device
 through SynapseAI and SCAL, and check the same facts against hardware.
 
 ```sh
 ./run.sh                 # builds and runs the four CPU-only programs
-./run_device.sh [module] # builds and runs the three on-device probes (needs a device)
+./run_device.sh [module] # builds and runs the four on-device probes (needs a device)
 ```
 
 | file | what it shows | needs a device? |
@@ -22,6 +22,7 @@ through SynapseAI and SCAL, and check the same facts against hardware.
 | [`05_scal_device_info.cpp`](05_scal_device_info.cpp) | opens a device, reaches SCAL through the fd, and **checks** `sramBase`/`sramSize`, `scal_get_sram_size()` (and the 2 KiB `tpc_barrier_in_sram` delta), the memory pools, `mme_attention_sos` / `mme_attention_monitors`, a stream's alignment (invalid before `set_commands_buffer`), and the host fence counter | **yes** |
 | [`06_ring_submit.cpp`](06_ring_submit.cpp) | builds a two-instruction ring (NOP + `LBW_WRITE 0x80000001` to the host fence SOB), submits it to `mme_attention0`, and **checks** the host fence counter advances 0 → 1 — a complete direct-SCAL round trip with no graph | **yes** |
 | [`07_pdma_copy.cpp`](07_pdma_copy.cpp) | a hand-built **PDMA** (host↔device) round trip: H2D a 1024-byte pattern to `hbm_shared` in the `SCAL_PDMA_TX_DATA_GROUP`, D2H it back in the `SCAL_PDMA_RX_GROUP`, and **checks** the read-back matches. Also shows the failure when both groups share one submission (they are independent queues, so the D2H overtakes the H2D); `--single-submit` is the negative control | **yes** |
+| [`08_mme_gemm.cpp`](08_mme_gemm.cpp) | a hand-built **182-dword MME descriptor**, written by field name from the vendored `block_mme_ctrl_lo` register structs and dispatched from a bare SCAL ring to the `SCAL_MME_COMPUTE_GROUP`: computes `C = A @ B` in BF16 (M=16 K=256 N=512) and **checks** it bit-exact against a CPU reference. Also emits two `PACKET_MSG_LONG` `op=1` 50 MHz hardware timestamps and reads them back, and checks that the descriptor's own sync object fires the host fence | **yes** |
 
 ## The vendored headers — provenance and licence
 
@@ -37,6 +38,7 @@ upstream named below (sha256 verified).
 | `headers/hl-thunk/dcore0_sync_mngr_objs_masks.h` | `HabanaAI/hl-thunk-open` → `include/specs/gaudi2/asic_reg/` | MIT |
 | `headers/synapseai-core/gaudi2/gaudi2_tpc_descriptor.h` | `HabanaAI/SynapseAI_Core` → `external_includes/gaudi2/` | MIT (`COPYING.MIT` alongside) |
 | `headers/synapseai-core/gaudi2/asic_reg_structs/*.h` | `HabanaAI/SynapseAI_Core` → `external_includes/gaudi2/asic_reg_structs/` | MIT |
+| `headers/synapseai-core/gaudi2/asic_reg_structs/mme_*_regs.h`, `dma_core*_regs.h`, `qman_cgm_regs.h` | `heyuanliu-intel/Intel_Gaudi3_Software` @ `6de1f66` → `specs/gaudi2/asic_reg_structs/` (the public mirror of the Gaudi 2 `specs/` tree; sha256 verified) | MIT (`COPYING.MIT`, `COPYING.md`) |
 | `headers/scal-g2m.json` | `NatTuck/GaudiRun` @ `29d84a0` → `tools/scal-g2m.json` | Apache-2.0 |
 
 `headers/compat/asic_reg/gaudi2_blocks.h` is an **empty shim**, not a vendored file: upstream

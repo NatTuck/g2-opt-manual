@@ -80,6 +80,18 @@ anchor graph first (one `gemm` + one `add_fwd_bf16` node), which the direct path
 It needs a device and `tpc-clang`; `run_lane_device.sh` builds the kernel object and the program,
 then runs it. The kernel needs the vendored SCAL/descriptor headers in `../04-scal/headers`.
 
+**`--no-anchor` is the negative control.** It skips the anchor graph, and the direct dispatch then
+**never signals the fence** (`scal_host_fence_counter_wait` rc −2) and the device reports a critical
+error requiring a restart. That is the measured evidence for "the anchor is required" (see
+[`../../evidence/04-scal.md`](../../evidence/04-scal.md) `<ev-scal-anchor>`):
+
+```sh
+./run_lane_device.sh 7 --no-anchor   # expected to FAIL (DRIFT + device critical error)
+```
+
+The MME counterpart — a hand-built 182-dword descriptor computing a bit-exact BF16 GEMM — is
+[`../04-scal/08_mme_gemm.cpp`](../04-scal/08_mme_gemm.cpp).
+
 
 which is the demo and then the test:
 

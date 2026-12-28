@@ -6,7 +6,7 @@ graph compiler.
 
 **Evidence:** {doc}`evidence/04-scal` carries the source reads, provenance tables, and the
 UNKNOWN register this chapter cites. Runnable examples are in
-[`examples/04-scal/`](examples/04-scal/README.md) (four CPU-only programs plus three on-device
+[`examples/04-scal/`](examples/04-scal/README.md) (four CPU-only programs plus four on-device
 probes) and [`examples/02-tpc/`](examples/02-tpc/README.md) (`lane_probe.c` CPU-only, and
 `lane_device.cpp` an on-device direct-SCAL TPC launch). `tools/run_examples.sh` runs a selection
 of them and checks the results.
@@ -20,10 +20,11 @@ graph compiler on the hot path.
 
 > **Scope.** Most of what follows is the *interface*, documented from source reads and header
 > decodes. A few probes have been run on a real Gaudi 2 — the device probe, a minimal ring
-> submission, a direct-SCAL TPC launch, and a PDMA round trip — and they answered four of the
-> survey's experiments (the anchor, the 2 KiB SRAM reservation, the SOB credit, PDMA); the rest
-> of the 25 proposed experiments (what `kernel_config` costs, whether TPC partitions overlap,
-> what the tick profiler costs, what a direct EDMA copy needs) are still unrun and recorded in
+> submission, a direct-SCAL TPC launch, a PDMA round trip, and a hand-built MME GEMM — and they
+> answered five of the survey's experiments (the anchor, the 2 KiB SRAM reservation, the SOB
+> credit, PDMA, the MME descriptor); the rest of the 26 proposed experiments (what
+> `kernel_config` costs, whether TPC partitions overlap, what the tick profiler costs, what a
+> direct EDMA copy needs) are still unrun and recorded in
 > {numref}`Evidence %s <ev-scal-unknown>`. Do not read an
 > interface fact as a measured performance claim.
 
@@ -121,7 +122,14 @@ Above SCAL's ring sit the engine descriptors, and at this layer they are plain w
 
 - **MME**: a raw **182-dword** descriptor. Its engine is selected by a field (`0: DCORE0_MME_0`,
   `1: DCORE2_MME_0`) — the two MME engines the SCAL config lists. A template can carry an
-  `OUTER_LOOP` batch (up to 256) and a per-descriptor engine mask.
+  `OUTER_LOOP` batch (up to 256) and a per-descriptor engine mask. The 182 words are exactly the
+  `block_mme_ctrl_lo` register block from `arch_base_addr` (offset 8) to the end of
+  `arch_non_tensor_end` (offset 736): `736 − 8 = 728 = 182 × 4`. **A hand-built descriptor
+  works on device**: [`08_mme_gemm.cpp`](examples/04-scal/08_mme_gemm.cpp) writes those 182
+  words by field name from the vendored register structs, dispatches them to
+  `SCAL_MME_COMPUTE_GROUP` from a bare ring, and computes `C[16,512] = A[16,256] @ B[256,512]`
+  in BF16 **bit-exact** (max |C − A·B| = 0); the descriptor's own sync object fires the host
+  fence ({numref}`Evidence %s <ev-scal-mme>`).
 - **TPC**: a `Gaudi2TpcDesc` — **16 tensors, one sync object, one non-tensor descriptor**. Its
   exact size and field offsets are printed by
   [`01_descriptor_layout.cpp`](examples/04-scal/01_descriptor_layout.cpp) against the vendored
@@ -289,7 +297,10 @@ timestamps back.
 
 The clock is **49.97681 MHz** by default (a settable value), and the reported overhead is
 below 1 % — a claim that has **not** been independently measured here
-({numref}`Evidence %s <ev-scal-tick>`). `02_packets_layout.cpp` prints the packet's shape.
+({numref}`Evidence %s <ev-scal-tick>`). `02_packets_layout.cpp` prints the packet's shape;
+[`08_mme_gemm.cpp`](examples/04-scal/08_mme_gemm.cpp) emits one before and one after a
+hand-built MME descriptor and reads both back from HBM (nonzero, ordered — `delta = 56 ticks =
+1.12 µs` on the measured run), so the 50 MHz timestamp write is real on hardware.
 
 ---
 
@@ -298,11 +309,12 @@ below 1 % — a claim that has **not** been independently measured here
 
 This is an **interface** chapter. Most numbers above are a source read or a header decode, not a
 measurement on our hardware. A first set of on-device probes (the device probe, the ring
-submission, the direct-TPC lane-id launch, a PDMA round trip) have since answered four of the
-direct-SCAL survey's 25 proposed experiments — the anchor's necessity, the 2 KiB SRAM
-reservation, the SOB credit, and the PDMA round trip. The rest — the cost of `kernel_config`,
-whether disjoint TPC partitions overlap, the tick profiler's overhead, the sync-manager ceiling,
-what a direct EDMA dispatch needs — are **not run**. The full register, with what
+submission, the direct-TPC lane-id launch, a PDMA round trip, a hand-built MME GEMM) have since
+answered five of the direct-SCAL survey's 26 proposed experiments — the anchor's necessity, the
+2 KiB SRAM reservation, the SOB credit, the PDMA round trip, and the hand-built MME descriptor.
+The rest — the cost of `kernel_config`, whether disjoint TPC partitions overlap, the tick
+profiler's overhead, the sync-manager ceiling, what a direct EDMA dispatch needs — are **not
+run**. The full register, with what
 would settle each, is {numref}`Evidence %s <ev-scal-unknown>`.
 
 **Source reads, the config diff, and the UNKNOWN register:** {doc}`evidence/04-scal`.

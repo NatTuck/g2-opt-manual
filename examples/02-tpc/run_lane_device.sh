@@ -13,7 +13,11 @@
 # Needs a device and tpc-clang. Exit 0 = the lane ids were verified.
 #
 # Usage:
-#   ./run_lane_device.sh [module_id]
+#   ./run_lane_device.sh [module_id] [--no-anchor]
+#
+# `--no-anchor` is the negative control: the anchor graph is skipped, and the direct
+# dispatch then never signals the fence and the device reports a critical error
+# (expected to FAIL).
 #
 # module_id is the physical AIP module (see `hl-smi -m`); defaults to the first entry
 # of HABANA_VISIBLE_MODULES, or 6. A module another process holds fails with status 8.
@@ -27,6 +31,7 @@ TPC_CLANG=${TPC_CLANG:-/usr/bin/tpc-clang}
 CXX=${CXX:-g++}
 MODULE=${1:-${HABANA_VISIBLE_MODULES%%,*}}
 MODULE=${MODULE:-6}
+NO_ANCHOR=${2:-}
 
 SCAL_HEADERS="$here/../04-scal/headers"
 SCAL_CONFIG="$SCAL_HEADERS/scal-g2m.json"
@@ -51,4 +56,4 @@ echo "== building lane_device.cpp =="
 echo "== running lane_device on module $MODULE =="
 SCAL_CONFIG_FILE_PATH="$SCAL_CONFIG" \
 SCAL_CFG_FILE_PATH="$SCAL_CONFIG" \
-    timeout 120 "$out/lane_device" "$MODULE" "$out/lane_id_kernel.o"
+    timeout 120 "$out/lane_device" "$MODULE" "$out/lane_id_kernel.o" ${NO_ANCHOR:+--no-anchor}
