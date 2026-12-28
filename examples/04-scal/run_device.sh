@@ -8,7 +8,8 @@
 #                         host fence counter.
 #   06_ring_submit        build a 2-instruction command buffer (NOP + LBW_WRITE
 #                         0x80000001), submit it to a stream, wait for the host fence
-#                         credit to advance 0 -> 1.
+#                         credit to advance 0 -> 1. Also probes the ring-budget
+#                         boundary (ring - 512 and ring - 256 fire; pi = 2*ring wraps).
 #   07_pdma_copy          a PDMA (host<->device) round trip: H2D a pattern to HBM, D2H
 #                         it back, and compare the bytes. Also shows the failure when
 #                         both PDMA groups share one submission (they are independent
@@ -16,6 +17,8 @@
 #   08_mme_gemm           a hand-built 182-dword MME descriptor dispatched from a bare
 #                         ring: computes C = A @ B in BF16 and checks it bit-exact, and
 #                         reads back two PACKET_MSG_LONG op=1 50 MHz timestamps.
+#                         `--no-anchor` (negative control) skips the anchor graph; the
+#                         fence then never fires and the device errors out.
 #
 # Needs a device (SynapseAI + libscal). Exit 0 = all four programs passed their checks.
 #
@@ -79,7 +82,13 @@ echo "== 07_pdma_copy (module $MODULE) =="
 
 echo
 echo "== 07_pdma_copy --single-submit (negative control: the D2H races the H2D) =="
-"$out/07_pdma_copy" "$MODULE" --single-submit
+# The negative control exits 0 when the race IS observed (the expected outcome) and
+# 1 when the two groups happen to order correctly; either way the suite continues.
+if "$out/07_pdma_copy" "$MODULE" --single-submit; then
+    echo "  (race observed, as expected)"
+else
+    echo "  WARNING: the two PDMA groups happened to order correctly this run"
+fi
 
 echo
 echo "== building 08_mme_gemm =="

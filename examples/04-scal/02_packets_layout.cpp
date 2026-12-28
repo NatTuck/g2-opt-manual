@@ -75,6 +75,7 @@ int main() {
     check(PACKET_FENCE == 0x8, "PACKET_FENCE == 0x8");
     check(PACKET_NOP == 0xa, "PACKET_NOP == 0xa");
     check(sizeof(packet_wreg32) == 8, "packet_wreg32 == 8 B");
+    check(sizeof(packet_wreg_bulk) == 8, "packet_wreg_bulk == 8 B (header; payload follows)");
     check(sizeof(packet_msg_long) == 16, "packet_msg_long == 16 B");
     check(sizeof(packet_msg_short) == 8, "packet_msg_short == 8 B");
     check(sizeof(packet_fence) == 8, "packet_fence == 8 B");

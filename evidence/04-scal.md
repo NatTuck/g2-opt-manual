@@ -10,7 +10,7 @@ it surveys. Most of it is a **source read** or a **header decode** — a read ou
 A first set of on-device probes has since been run on a real Gaudi 2 (2026-12-24, Synapse 1.24.2,
 `habanalabs-graph 1.24.2-481`, driver `1.24.2-52a555d`,
 module 6, and 2026-12-28): the device probe, the minimal ring submission, a direct-SCAL TPC
-launch, a PDMA round trip, and a hand-built MME GEMM — which **answered five of the survey's 25
+launch, a PDMA round trip, and a hand-built MME GEMM — which **answered five of the survey's 26
 experiments** (#5 anchor, #10 the 2 KiB SRAM reservation, #20 the SOB credit, #24 PDMA, #26 the
 hand-built MME descriptor). The remaining experiments are still **not run** and are recorded in
 {numref}`Evidence %s <ev-scal-unknown>`.
@@ -18,8 +18,9 @@ hand-built MME descriptor). The remaining experiments are still **not run** and 
 **Provenance policy for this file.** Source reads into the GaudiRun runtime cite
 `NatTuck/GaudiRun` at commit **`29d84a0`** (public, Apache-2.0). Source reads into the Synapse
 1.16 tree cite the 1.16 source (as {doc}`/evidence/05-synapse` does). The vendored headers in
-`examples/04-scal/headers/` are byte-identical to their public upstreams (sha256 verified) and
-their licences are recorded in [`examples/04-scal/README.md`](../examples/04-scal/README.md).
+`examples/04-scal/headers/` are byte-identical to their public upstreams (hashes in
+`examples/04-scal/headers/SHA256SUMS`) and their licences are recorded in
+[`examples/04-scal/README.md`](../examples/04-scal/README.md).
 Counts were re-derived at the pinned commit, not copied from the survey's prose.
 
 ---
@@ -127,12 +128,19 @@ and the host fence counter advances **0 → 1**. This closes the survey's #20 ("
 SOB write add 1 credit as read?") — **answered: yes**.
 
 **The ring-budget boundary (MEASURED 2026-12-28, module 6).** `06_ring_submit.cpp` also probes
-how much of the 64 KiB ring the hardware takes, beyond the direct path's software `ring − 512`
-margin. A submission whose cumulative `pi` is `ring − 256` (65280 bytes) fires the fence; one
-whose `pi` crosses the ring (`ring + 256`) is accepted by `scal_stream_submit` (rc 0) but
-**never signals** — the fence wait times out (rc −2). So the hardware limit is the ring size
-itself, not `ring − 512`; the 512 bytes are a software margin (and the direct path masks `pi`
-to the ring). A second `scal_stream_set_commands_buffer` resets `current_pi` to 0.
+the ring's limits with three fresh-ring submissions (each `set_commands_buffer` resets
+`current_pi` to 0, printed), polling the hardware counter directly (a
+`scal_host_fence_counter_wait` threshold is not a per-submission delta):
+
+- a submission of `ring − 512` bytes (`pi = 65024`) advances the counter — the direct path's
+  `ring − 512` budget is usable;
+- a submission of `ring − 256` bytes (`pi = 65280`) also advances it — the 512 is a software
+  margin, not a hardware limit;
+- `pi = 2 * ring` (`131072`) is masked by the stream to `0` and **does not fire**.
+
+`scal_stream_submit` returns 0 for all three; the distinction is whether the hardware counter
+advances. (The exact `pi = ring` case is not asserted: in isolation it does not fire, in a
+sequence it can, so the demo asserts only the reproducible facts above.)
 
 The handle and the pool lookups (`src/direct_mme.cpp:714-723`): `scal_get_handle_from_fd`,
 `scal_get_stream_handle_by_name(scal, "mme_attention0", &stream)`,
@@ -484,7 +492,7 @@ completion signal, and the device errors out.
 **In-tree repro:** `examples/02-tpc/run_lane_device.sh <module> --no-anchor` (the negative
 control — expected to fail with the DRIFT lines above and a device critical error). The anchor
 is required for the **MME** path too: `examples/04-scal/08_mme_gemm.cpp` runs the same anchor
-graph first, and without it its fence never fires either ({numref}`Evidence %s <ev-scal-mme>`).
+graph first and has the same `--no-anchor` negative control ({numref}`Evidence %s <ev-scal-mme>`).
 
 **Source read** — `NatTuck/GaudiRun` @ `29d84a0`, `src/graph.cpp:356-378` (`run_direct_anchor`):
 it compiles and runs one tiny Synapse graph with a `gemm` node and a TPC node (`add_fwd_bf16`),
@@ -554,7 +562,7 @@ layout is the hardware's, not hand-counted offsets.
 | `arch_sync_obj_dw0` | `0x0001BF7F` (master waits for slave, `signalEn0`) |
 | `arch_sync_obj_addr0` | the host fence SOB address |
 | `arch_sync_obj_val0` / `val1` | `0x80000001` (+1 credit) |
-| `arch_non_tensor_end.rate_limiter` | `0x04040404` |
+| `arch_non_tensor_end.rate_limiter` | `0x00040404` (`08_mme_gemm.cpp:234`; the header default is `0x08040404`) |
 | `cmd` (`0xB004`) | `0x3ff` |
 
 **The descriptor layout is the hardware's.** The fields above are the same ones
@@ -569,18 +577,19 @@ ordered; on the measured run `delta = 56 ticks = 1.12 µs` at 49.97681 MHz. That
 path's tick-profiler instrument (`src/direct_mme_internal.hpp:127-138`), demonstrated on device
 for the first time here. **The overhead claim (`< 1%`) is still not measured.**
 
-**The anchor is required for the MME path too.** Without the anchor graph the direct MME
-dispatch's fence never fires (`scal_host_fence_counter_wait` rc −2) and the device reports a
-critical error requiring a restart — the same failure the TPC path shows
-({numref}`Evidence %s <ev-scal-anchor>`). The anchor runs one tiny Synapse graph with an MME
-node (`gemm`) and a TPC node (`add_fwd_bf16`).
+**The anchor is required for the MME path too.** `08_mme_gemm.cpp` runs the same anchor graph
+(one tiny Synapse graph with an MME node `gemm` and a TPC node `add_fwd_bf16`) and has the same
+`--no-anchor` negative control; without it the direct MME dispatch's fence never fires
+(`scal_host_fence_counter_wait` rc −2) and the device reports a critical error requiring a
+restart — the same failure the TPC path shows ({numref}`Evidence %s <ev-scal-anchor>`).
 
 **The MME register headers are vendored.** `mme_ctrl_lo_regs.h`, `mme_address_descriptor_regs.h`,
 `mme_agu_core_regs.h`, `mme_tensor_regs.h`, `mme_non_tensor_descriptor_regs.h`,
 `mme_non_tensor_descriptor_start_regs.h`, and (for the EDMA decode below) `dma_core_ctx_regs.h`,
-`dma_core_regs.h`, `qman_cgm_regs.h` are byte-identical (sha256 verified) to
-`heyuanliu-intel/Intel_Gaudi3_Software` @ `6de1f66` → `specs/gaudi2/asic_reg_structs/`, the
-public mirror of the Gaudi 2 `specs/` tree, MIT (`COPYING.MIT`, `COPYING.md`).
+`dma_core_regs.h`, `qman_cgm_regs.h` are byte-identical (hash in
+`examples/04-scal/headers/SHA256SUMS`) to `heyuanliu-intel/Intel_Gaudi3_Software` @ `6de1f66` →
+`specs/gaudi2/asic_reg_structs/`, the public mirror of the Gaudi 2 `specs/` tree, MIT
+(`COPYING.MIT`).
 
 **A crash to avoid:** freeing a host buffer (`synHostFree`) while a `synMemCopyAsync` is still
 in flight kills the device with a critical error. The demo synchronises every upload before
@@ -616,7 +625,7 @@ chapters are also listed there.
 | 16 | Does `enable_isr: false` reduce host wake latency? | **UNKNOWN** | measure with `enable_isr` true vs false |
 | 17 | What does HCL LongSO chaining save in host round-trip? | **UNKNOWN** | measure |
 | 18 | What does a `DirectDynMmeSet` device-chain stage save in code_pool? | **UNKNOWN** | measure |
-| 19 | What is the max plan size that fits the 64 KiB ring? | **PARTIALLY ANSWERED** (MEASURED 2026-12-28): a submission whose `pi` is `ring − 256` (65280 B) fires the fence; one that crosses the ring (`ring + 256`) is accepted by `scal_stream_submit` but never signals. The hardware limit is the ring size; the direct path's `ring − 512` budget is a software margin ({numref}`Evidence %s <ev-scal-ring>`). The max *plan* size (descriptors + configs, not raw fill) is still unmeasured | measure a real plan's size against the ring |
+| 19 | What is the max plan size that fits the 64 KiB ring? | **PARTIALLY ANSWERED** (MEASURED 2026-12-28): a submission of `ring − 512` and of `ring − 256` bytes both advance the fence counter; `pi = 2 * ring` is masked to 0 and does not fire. So the direct path's `ring − 512` budget is a software margin and the hardware limit is the ring itself ({numref}`Evidence %s <ev-scal-ring>`). The max *plan* size (descriptors + configs, not raw fill) is still unmeasured | measure a real plan's size against the ring |
 | 20 | Does the `0x80000001` SOB write add 1 credit as read? | **ANSWERED — YES** (MEASURED 2026-12-24): a hand-built ring with `LBW_WRITE 0x80000001` to the host fence SOB advances the host fence counter 0 → 1 ({numref}`Evidence %s <ev-scal-ring>`) | done |
 | 21 | Does a >2 GiB tensor work with IRF44? | **UNKNOWN** | see #2 |
 | 22 | What does `num_valid_srfs = 32` cost vs fewer? | **UNKNOWN** | measure |

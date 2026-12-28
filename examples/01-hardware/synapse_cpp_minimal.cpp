@@ -207,7 +207,9 @@ int main(int argc, char** argv) {
     }
     printf("max |C - A*B| = %g   (C[0,0] = %g)\n", max_err, (double)hC[0]);
 
-    bool ok = max_err < 1e-3;
+    // The inputs are exact multiples of 0.25 / 0.5, so the f32 sum is exact and
+    // the launch must match the CPU reference bit-for-bit (max_err == 0).
+    bool ok = max_err == 0.0;
 
     if (ws) synDeviceFree(dev, ws, 0);
     synRecipeDestroy(recipe);

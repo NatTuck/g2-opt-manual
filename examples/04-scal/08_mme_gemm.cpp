@@ -36,6 +36,10 @@
 //   SCAL_CONFIG_FILE_PATH=$PWD/headers/scal-g2m.json \
 //   SCAL_CFG_FILE_PATH=$PWD/headers/scal-g2m.json /tmp/08_mme_gemm [module_id]
 //
+// `--no-anchor` is the negative control: the anchor graph is skipped and the direct
+// dispatch then never signals the fence and the device reports a critical error
+// (expected to FAIL).
+//
 // Exit 0 = the fence fired, C == A*B (max abs diff 0), and both timestamps are sane.
 
 #include <synapse_api.h>
@@ -319,7 +323,15 @@ static int run_anchor(synDeviceId dev, synStreamHandle stream) {
 }
 
 int main(int argc, char** argv) {
-    int module_id = argc > 1 ? std::atoi(argv[1]) : -1;
+    int module_id = -1;
+    bool no_anchor = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--no-anchor") == 0) no_anchor = true;
+        else if (argv[i][0] == '-' && argv[i][1] == '-') {
+            std::fprintf(stderr, "unknown option %s\n", argv[i]);
+            return 1;
+        } else module_id = std::atoi(argv[i]);
+    }
     if (module_id < 0) {
         const char* v = std::getenv("HABANA_VISIBLE_MODULES");
         module_id = (v && *v) ? std::atoi(v) : 6;
@@ -340,7 +352,13 @@ int main(int argc, char** argv) {
     if (synStreamCreateGeneric(&sstream, dev, 0) != synSuccess) return fail("synStreamCreateGeneric");
 
     // The anchor: one tiny Synapse graph so both engines have static recipe state.
-    if (run_anchor(dev, sstream) != 0) return fail("anchor graph");
+    // `--no-anchor` is the negative control: the direct dispatch then never signals
+    // the fence and the device reports a critical error.
+    if (no_anchor) {
+        std::printf("  --no-anchor: skipping the anchor graph (negative control)\n");
+    } else {
+        if (run_anchor(dev, sstream) != 0) return fail("anchor graph");
+    }
 
     scal_handle_t scal = nullptr;
     if (scal_get_handle_from_fd((int)info.fd, &scal) != SCAL_SUCCESS || !scal)
@@ -548,6 +566,7 @@ int main(int argc, char** argv) {
         std::printf("  host fence ctr %llu -> %llu (wait rc=%d)\n",
                     (unsigned long long)ctr_before, (unsigned long long)ctr_after, rc);
         check(rc == SCAL_SUCCESS, "scal_host_fence_counter_wait returned SCAL_SUCCESS (descriptor's sync object fired)");
+        check(ctr_after == ctr_before + 1, "host fence counter advanced by exactly 1");
     }
 
     // --- Read back C and check against a CPU reference.
@@ -565,12 +584,12 @@ int main(int argc, char** argv) {
             const double g = bf2f(got[size_t(m) * N + n]);
             const double d = std::fabs(g - acc);
             if (d > maxdiff) maxdiff = d;
-            if (d > 1e-2 * (std::fabs(acc) + 1e-3)) ++bad;
+            if (g != acc) ++bad;
         }
     }
     std::printf("  max |C - A*B| = %g  (%u / %u elements differ)  C[0,0] = %g\n",
                 maxdiff, bad, M * N, bf2f(got[0]));
-    check(bad == 0, "MME GEMM matches the CPU reference (bit-exact)");
+    check(maxdiff == 0.0 && bad == 0, "MME GEMM is bit-exact (max |C - A*B| == 0)");
     synHostFree(dev, hst, 0);
     hst = nullptr;
 

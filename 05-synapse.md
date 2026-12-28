@@ -658,7 +658,7 @@ runs `memcpyToMapped` → patch → **`pdmaDownload`** (mapped host → HBM, by 
 80 the patched tree modifies, so no clean line number can be quoted for it).
 
 **This is the graph path's cost.** A direct-SCAL plan is pre-uploaded and only patched
-(`mme_diff` / `flush_patches_fence63` — {doc}`04-scal`), so its per-launch cost is a few patched
+(`mme_diff` / `flush_patches_fence63` — {doc}`evidence/04-scal` §PDMA and HCL), so its per-launch cost is a few patched
 bytes, not a program download. The two paths are different regimes; do not read this paragraph as a
 hardware limit.
 
@@ -765,7 +765,7 @@ two candidate 1.16 terms — {numref}`Evidence %s <ev-memory-budget>`.
 
 **This rule is about the *graph* path.** A direct-SCAL plan is the different regime: its device-side
 code lives in a fixed `hbm_shared` code pool (85 MiB cap, with eviction hysteresis), so on that path
-a plan count *does* fill a device pool ({doc}`04-scal`). The rule above stands for Synapse recipes.
+a plan count *does* fill a device pool ({doc}`evidence/04-scal`, UNKNOWN row 11). The rule above stands for Synapse recipes.
 
 (sec-what-does-grow-measured)=
 ### What *does* grow, measured

@@ -112,9 +112,9 @@ A missing pool or a missing stream is a startup error, not a runtime one. **Sour
 The on-device demo [`06_ring_submit.cpp`](examples/04-scal/06_ring_submit.cpp) builds a two-instruction
 ring (a `NOP` and an `LBW_WRITE` of `0x80000001` to the host fence SOB), submits it, and waits for
 the host fence counter to advance from 0 to 1 — a complete direct-SCAL round trip with no graph.
-It also probes the boundary: a submission with `pi = ring − 256` fires the fence, and one that
-crosses the ring (`ring + 256`) is accepted by `scal_stream_submit` but never signals — the
-hardware limit is the ring size, and the `ring − 512` budget is a software margin
+It also probes the boundary: submissions of `ring − 512` and of `ring − 256` bytes both advance
+the fence counter, and `pi = 2 * ring` is masked to 0 and does not fire — the `ring − 512` budget
+is a software margin, and the hardware limit is the ring itself
 ({numref}`Evidence %s <ev-scal-ring>`).
 
 ---
@@ -282,8 +282,10 @@ The comment in the source says it is there so both engines initialise their **AR
 recipe state** before direct execution. Every application in the direct path calls it before
 its first plan. **It is required**: the direct-TPC demo
 ([`lane_device.cpp`](examples/02-tpc/lane_device.cpp)) works with the anchor and fails without
-it — the direct dispatch never signals the fence and the device reports a critical error
-({numref}`Evidence %s <ev-scal-anchor>`). The manual's graph-compile rule
+it (`--no-anchor`) — the direct dispatch never signals the fence and the device reports a
+critical error ({numref}`Evidence %s <ev-scal-anchor>`). The MME demo
+([`08_mme_gemm.cpp`](examples/04-scal/08_mme_gemm.cpp)) runs the same anchor graph and has the
+same `--no-anchor` negative control. The manual's graph-compile rule
 ({doc}`00-tldr`) is scoped to the PyTorch path; at the SCAL level, pre-built command buffers are
 the alternative, and this anchor is the one graph they still need.
 

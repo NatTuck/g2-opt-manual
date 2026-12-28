@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <chrono>
 
 static int g_fail = 0;
 
@@ -190,57 +191,70 @@ int main(int argc, char** argv) {
         check(ctr_after == ctr_before + 1, "host fence counter advanced by exactly 1");
     }
 
-    // --- Ring-budget boundary: how much of the 64 KiB ring does the hardware take?
-    // The direct path budgets `ring - 512` bytes (GaudiRun `kOwnBudget`), a *software*
-    // margin. Two submissions probe the real limit: one that nearly fills the ring
-    // (pi = ring - 256) and one that crosses it (pi = ring + 256). The near-full one
-    // fires the fence; the over-full one is accepted by scal_stream_submit (rc 0) but
-    // never signals, so the ring must be kept within its size.
+    // --- Ring-budget boundary: what actually limits a submission?
+    // `pi` is a CUMULATIVE producer index that the stream masks to the ring
+    // (`pi & (ring - 1)`), and a single submission's command buffer must fit in
+    // the ring. The direct path keeps a `ring - 512` software margin (kOwnBudget).
+    // We probe three submissions, each in a FRESH ring buffer (`set_commands_buffer`
+    // resets current_pi to 0 — printed below), and poll the hardware counter
+    // directly (`scal_host_fence_counter_wait` takes a threshold, not a delta):
+    //   * a block of ring - 512 bytes  -> the counter advances (the budget)
+    //   * a block of ring - 256 bytes  -> the counter advances (the 512 is a margin)
+    //   * pi = 2 * ring (masked to 0)  -> the counter does NOT advance: the stream
+    //                                     masks pi to the ring, so a submission past
+    //                                     the ring wraps to nothing
     {
-        auto fill_and_lbw = [&](uint32_t pi_target, uint32_t credits) -> int {
-            std::memset(mem.host_address, 0, ring);
-            char* rp = reinterpret_cast<char*>(mem.host_address);
-            uint32_t pos = 0;
-            while (pos + 32 < pi_target && pos + 32 < ring) {
-                auto* n = reinterpret_cast<sched_arc_cmd_nop_t*>(rp + pos);
+        auto wait_ctr = [&](uint64_t target, uint64_t timeout_us) -> bool {
+            const auto deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::microseconds(timeout_us);
+            while (finfo.ctr && *finfo.ctr < target) {
+                if (std::chrono::steady_clock::now() >= deadline) return false;
+            }
+            return true;
+        };
+        // Submit `block` bytes of NOPs + an LBW in the last aligned slot, with the
+        // given cumulative `pi`. Returns 0 if the fence counter advanced.
+        auto run_block = [&](uint32_t block, uint32_t pi, const char* what) -> int {
+            if (block < cmd_align || block > ring) return -1;
+            scal_buffer_handle_t cb = nullptr;
+            if (scal_allocate_buffer(host_pool, ring, &cb) != SCAL_SUCCESS) return -1;
+            scal_buffer_info_t m{};
+            if (scal_buffer_get_info(cb, &m) || !m.host_address) { scal_free_buffer(cb); return -1; }
+            std::memset(m.host_address, 0, ring);
+            if (scal_stream_set_commands_buffer(stream, cb) != SCAL_SUCCESS) {
+                scal_free_buffer(cb);
+                return -1;
+            }
+            scal_stream_info_t sinfo2{};
+            const unsigned pi_after_set =
+                scal_stream_get_info(stream, &sinfo2) == SCAL_SUCCESS ? sinfo2.current_pi : 0u;
+            char* b = static_cast<char*>(m.host_address);
+            for (uint32_t p = 0; p + 8 <= block; p += 8) {
+                auto* n = reinterpret_cast<sched_arc_cmd_nop_t*>(b + p);
                 n->opcode = SCHED_COMPUTE_ARC_CMD_NOP;
                 n->padding_count = 0;
-                pos += 8;
             }
-            while ((pos % cmd_align) != 0 && pos + 8 < ring) {
-                auto* n = reinterpret_cast<sched_arc_cmd_nop_t*>(rp + pos);
-                n->opcode = SCHED_COMPUTE_ARC_CMD_NOP;
-                n->padding_count = 0;
-                pos += 8;
-            }
-            auto* w = reinterpret_cast<sched_arc_cmd_lbw_write_t*>(rp + pos);
+            auto* w = reinterpret_cast<sched_arc_cmd_lbw_write_t*>(b + block - cmd_align);
             w->opcode = SCHED_COMPUTE_ARC_CMD_LBW_WRITE;
             w->dst_addr = (uint32_t)sob_addr;
             w->src_data = 0x80000001u;
-            pos += (uint32_t)sizeof(*w);
-            const uint32_t total = ((pos + cmd_align - 1) / cmd_align) * cmd_align;
-            while (pos + 4 <= total && pos + 4 <= ring) {
-                auto* n = reinterpret_cast<sched_arc_cmd_nop_t*>(rp + pos);
-                n->opcode = SCHED_COMPUTE_ARC_CMD_NOP;
-                n->padding_count = (total - pos) / 4 - 1;
-                pos = total;
-            }
             __sync_synchronize();
-            int r = scal_stream_submit(stream, total, sub_align);
-            if (r != SCAL_SUCCESS) return r;
-            return scal_host_fence_counter_wait(fence, credits, 2000000);
+            const uint64_t before = finfo.ctr ? *finfo.ctr : 0ull;
+            int r = scal_stream_submit(stream, pi, sub_align);
+            const bool fired = (r == SCAL_SUCCESS) && wait_ctr(before + 1, 2000000);
+            const uint64_t after = finfo.ctr ? *finfo.ctr : 0ull;
+            scal_free_buffer(cb);
+            std::printf("  %-28s block=%u pi=%u (current_pi after set=%u): ctr %llu -> %llu\n",
+                        what, block, pi, pi_after_set, (unsigned long long)before,
+                        (unsigned long long)after);
+            return fired ? 0 : -1;
         };
-        // pi is a CUMULATIVE producer index (masked to the ring), so the near-full
-        // submission's pi must be past the first one's: ring - 256 (the first submit
-        // was 256 bytes).
-        int rc_near = fill_and_lbw(ring - 256, 1);  // wait for 1 more credit
-        std::printf("  pi=ring-256 submission: wait rc=%d (ctr now %llu)\n", rc_near,
-                    (unsigned long long)(finfo.ctr ? *finfo.ctr : 0ull));
-        check(rc_near == SCAL_SUCCESS, "a submission nearly filling the 64 KiB ring fires the fence");
-        int rc_over = fill_and_lbw(ring + 256, 1);  // wait for 1 more credit
-        std::printf("  ring + 256 submission: wait rc=%d (ctr now %llu)\n", rc_over,
-                    (unsigned long long)(finfo.ctr ? *finfo.ctr : 0ull));
-        check(rc_over != SCAL_SUCCESS, "a submission that crosses the ring does not fire (the ring is a ring)");
+        int rc512 = run_block(ring - 512, ring - 512, "ring - 512 (the budget)");
+        check(rc512 == 0, "a submission of ring - 512 bytes advances the fence counter");
+        int rc256 = run_block(ring - 256, ring - 256, "ring - 256");
+        check(rc256 == 0, "a submission of ring - 256 bytes also advances it (the 512 is a software margin)");
+        int rcwrap = run_block(256, 2 * ring, "pi = 2 * ring (masked)");
+        check(rcwrap != 0, "pi = 2 * ring is masked to 0 and does not fire");
     }
 
     scal_free_buffer(cmdbuf);

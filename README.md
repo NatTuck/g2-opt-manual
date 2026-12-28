@@ -130,11 +130,11 @@ It runs eight CPU-only checks (the chapter-4 CPU programs, `examples/02-tpc/run_
 `--selftest`/`--demo` controls in chapters 1, 7, 8 and 9, and `examples/10-porting/fp8_scale_adjustment.py`)
 and, when a device is present, three on-device demos: `synapse_cpp_minimal.cpp` (a GEMM graph with a
 CPU-reference check), `examples/04-scal/run_device.sh` (the SCAL device probe, the minimal ring
-submission, and the PDMA round trip), and `examples/02-tpc/run_lane_device.sh` (a direct-SCAL TPC
-lane-id kernel). Each
+submission, the PDMA round trip, and a hand-built MME GEMM), and
+`examples/02-tpc/run_lane_device.sh` (a direct-SCAL TPC lane-id kernel). Each
 program exits non-zero when its own check fails, so a red run means an example drifted. The rest are
 **annotated sketches** that need a device; each says so in its header. **Chapter 2's example also
-needs a device and has been run on one**: its 19 files build both artifacts and pass the gate on a
+needs a device and has been run on one**: its 24 files build both artifacts and pass the gate on a
 real Gaudi 2 ({numref}`sec-testing-bit-exact-and-a-gate-that-can-fail`), and its *failing* variant
 is a measurement too ({numref}`sec-a-gate-that-cannot-fail-is-decoration`).
 

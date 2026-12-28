@@ -92,8 +92,7 @@ error requiring a restart. That is the measured evidence for "the anchor is requ
 The MME counterpart — a hand-built 182-dword descriptor computing a bit-exact BF16 GEMM — is
 [`../04-scal/08_mme_gemm.cpp`](../04-scal/08_mme_gemm.cpp).
 
-
-which is the demo and then the test:
+The other demo and then the test:
 
 ```sh
 export GC_KERNEL_PATH="$PWD/tpc_kernel_lib/build/libadd1_kernels.so:/usr/lib/habanalabs/libtpc_kernels.so"

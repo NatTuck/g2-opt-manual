@@ -241,6 +241,9 @@ int main(int argc, char** argv) {
         // The single-submit path is expected to be WRONG (that is the point of the flag).
         std::printf("%s\n", ok ? "UNEXPECTED -- single submission happened to order correctly"
                                : "EXPECTED -- single submission raced (D2H overtook H2D)");
+        scal_free_buffer(cmdbuf);
+        scal_free_buffer(stage);
+        scal_free_buffer(devbuf);
         synStreamDestroy(sstream);
         synDeviceRelease(dev); synDestroy();
         return ok ? 1 : 0;

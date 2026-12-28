@@ -103,7 +103,7 @@ if [ "$list_only" = 1 ]; then
     if [ "$run_device" = 1 ]; then
         echo "On-device checks (module $module_arg):"
         run "01-hardware synapse_cpp_minimal" true
-        run "04-scal device probe + ring submit" true
+        run "04-scal device probe + ring submit + PDMA + MME GEMM" true
         run "02-tpc direct TPC lane id" true
     fi
     exit 0

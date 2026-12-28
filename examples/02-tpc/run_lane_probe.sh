@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Compile lane_probe.c and check the compiler's own output for the three facts
+# Compile lane_probe.c and check the compiler's own output for the four facts
 # the manual states about the TPC:
 #
 #   1. read_lane_id_4b_b() emits `READ %V0, V_LANE_ID_32`
