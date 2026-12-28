@@ -190,10 +190,63 @@ int main(int argc, char** argv) {
         check(ctr_after == ctr_before + 1, "host fence counter advanced by exactly 1");
     }
 
+    // --- Ring-budget boundary: how much of the 64 KiB ring does the hardware take?
+    // The direct path budgets `ring - 512` bytes (GaudiRun `kOwnBudget`), a *software*
+    // margin. Two submissions probe the real limit: one that nearly fills the ring
+    // (pi = ring - 256) and one that crosses it (pi = ring + 256). The near-full one
+    // fires the fence; the over-full one is accepted by scal_stream_submit (rc 0) but
+    // never signals, so the ring must be kept within its size.
+    {
+        auto fill_and_lbw = [&](uint32_t pi_target, uint32_t credits) -> int {
+            std::memset(mem.host_address, 0, ring);
+            char* rp = reinterpret_cast<char*>(mem.host_address);
+            uint32_t pos = 0;
+            while (pos + 32 < pi_target && pos + 32 < ring) {
+                auto* n = reinterpret_cast<sched_arc_cmd_nop_t*>(rp + pos);
+                n->opcode = SCHED_COMPUTE_ARC_CMD_NOP;
+                n->padding_count = 0;
+                pos += 8;
+            }
+            while ((pos % cmd_align) != 0 && pos + 8 < ring) {
+                auto* n = reinterpret_cast<sched_arc_cmd_nop_t*>(rp + pos);
+                n->opcode = SCHED_COMPUTE_ARC_CMD_NOP;
+                n->padding_count = 0;
+                pos += 8;
+            }
+            auto* w = reinterpret_cast<sched_arc_cmd_lbw_write_t*>(rp + pos);
+            w->opcode = SCHED_COMPUTE_ARC_CMD_LBW_WRITE;
+            w->dst_addr = (uint32_t)sob_addr;
+            w->src_data = 0x80000001u;
+            pos += (uint32_t)sizeof(*w);
+            const uint32_t total = ((pos + cmd_align - 1) / cmd_align) * cmd_align;
+            while (pos + 4 <= total && pos + 4 <= ring) {
+                auto* n = reinterpret_cast<sched_arc_cmd_nop_t*>(rp + pos);
+                n->opcode = SCHED_COMPUTE_ARC_CMD_NOP;
+                n->padding_count = (total - pos) / 4 - 1;
+                pos = total;
+            }
+            __sync_synchronize();
+            int r = scal_stream_submit(stream, total, sub_align);
+            if (r != SCAL_SUCCESS) return r;
+            return scal_host_fence_counter_wait(fence, credits, 2000000);
+        };
+        // pi is a CUMULATIVE producer index (masked to the ring), so the near-full
+        // submission's pi must be past the first one's: ring - 256 (the first submit
+        // was 256 bytes).
+        int rc_near = fill_and_lbw(ring - 256, 1);  // wait for 1 more credit
+        std::printf("  pi=ring-256 submission: wait rc=%d (ctr now %llu)\n", rc_near,
+                    (unsigned long long)(finfo.ctr ? *finfo.ctr : 0ull));
+        check(rc_near == SCAL_SUCCESS, "a submission nearly filling the 64 KiB ring fires the fence");
+        int rc_over = fill_and_lbw(ring + 256, 1);  // wait for 1 more credit
+        std::printf("  ring + 256 submission: wait rc=%d (ctr now %llu)\n", rc_over,
+                    (unsigned long long)(finfo.ctr ? *finfo.ctr : 0ull));
+        check(rc_over != SCAL_SUCCESS, "a submission that crosses the ring does not fire (the ring is a ring)");
+    }
+
     scal_free_buffer(cmdbuf);
     synDeviceRelease(dev);
     synDestroy();
 
-    std::printf("\n%s\n", g_fail ? "DRIFT -- see the DRIFT lines above" : "PASS -- ring submit and fence wait");
+    std::printf("\n%s\n", g_fail ? "DRIFT -- see the DRIFT lines above" : "PASS -- ring submit, fence wait, and ring-budget boundary");
     return g_fail;
 }

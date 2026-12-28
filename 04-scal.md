@@ -112,6 +112,10 @@ A missing pool or a missing stream is a startup error, not a runtime one. **Sour
 The on-device demo [`06_ring_submit.cpp`](examples/04-scal/06_ring_submit.cpp) builds a two-instruction
 ring (a `NOP` and an `LBW_WRITE` of `0x80000001` to the host fence SOB), submits it, and waits for
 the host fence counter to advance from 0 to 1 — a complete direct-SCAL round trip with no graph.
+It also probes the boundary: a submission with `pi = ring − 256` fires the fence, and one that
+crosses the ring (`ring + 256`) is accepted by `scal_stream_submit` but never signals — the
+hardware limit is the ring size, and the `ring − 512` budget is a software margin
+({numref}`Evidence %s <ev-scal-ring>`).
 
 ---
 
