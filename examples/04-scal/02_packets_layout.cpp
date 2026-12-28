@@ -19,6 +19,13 @@
 #include <cstddef>
 #include <cstdio>
 
+static int g_fail = 0;
+
+static void check(bool cond, const char* what) {
+    if (cond) std::printf("  OK   %s\n", what);
+    else { std::printf("  DRIFT %s\n", what); g_fail = 1; }
+}
+
 int main() {
     std::printf("== packet ids ==\n");
     std::printf("PACKET_WREG_32   = %#x\n", PACKET_WREG_32);
@@ -59,5 +66,26 @@ int main() {
     std::printf("\n0x%08x -> INC bit = %u, value = %u\n", credit,
                 (credit & DCORE0_SYNC_MNGR_OBJS_SOB_OBJ_INC_MASK) ? 1u : 0u,
                 credit & DCORE0_SYNC_MNGR_OBJS_SOB_OBJ_VAL_MASK);
-    return 0;
+
+    std::printf("\n== checks (chapter 4 numbers) ==\n");
+    check(PACKET_WREG_32 == 0x1, "PACKET_WREG_32 == 0x1");
+    check(PACKET_WREG_BULK == 0x2, "PACKET_WREG_BULK == 0x2");
+    check(PACKET_MSG_LONG == 0x3, "PACKET_MSG_LONG == 0x3");
+    check(PACKET_MSG_SHORT == 0x4, "PACKET_MSG_SHORT == 0x4");
+    check(PACKET_FENCE == 0x8, "PACKET_FENCE == 0x8");
+    check(PACKET_NOP == 0xa, "PACKET_NOP == 0xa");
+    check(sizeof(packet_wreg32) == 8, "packet_wreg32 == 8 B");
+    check(sizeof(packet_msg_long) == 16, "packet_msg_long == 16 B");
+    check(sizeof(packet_msg_short) == 8, "packet_msg_short == 8 B");
+    check(sizeof(packet_fence) == 8, "packet_fence == 8 B");
+    check(offsetof(packet_msg_long, value) == 0, "packet_msg_long.value at 0");
+    check(offsetof(packet_msg_long, ctl) == 4, "packet_msg_long.ctl at 4");
+    check(offsetof(packet_msg_long, addr) == 8, "packet_msg_long.addr at 8");
+    check(DCORE0_SYNC_MNGR_OBJS_SOB_OBJ_VAL_MASK == 0x7fff, "SOB_OBJ_VAL_MASK == 0x7fff");
+    check(DCORE0_SYNC_MNGR_OBJS_SOB_OBJ_INC_MASK == 0x80000000u, "SOB_OBJ_INC_MASK == 0x80000000");
+    check(DCORE0_SYNC_MNGR_OBJS_SOB_OBJ_LONG_SOB_MASK == 0x1000000u, "SOB_OBJ_LONG_SOB_MASK == 0x1000000");
+    check(credit == 0x80000001u, "0x80000001 is the +1 credit encoding");
+    check(ml.ctl == 0x3110000u, "timestamp packet ctl == 0x3110000");
+    std::printf("\n%s\n", g_fail ? "DRIFT -- see the DRIFT lines above" : "PASS -- packet layout matches chapter 4");
+    return g_fail;
 }

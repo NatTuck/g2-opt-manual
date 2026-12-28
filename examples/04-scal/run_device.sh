@@ -14,7 +14,7 @@
 #                         both PDMA groups share one submission (they are independent
 #                         queues, so the D2H can overtake the H2D).
 #
-# Needs a device (SynapseAI + libscal). Exit 0 = both programs passed their checks.
+# Needs a device (SynapseAI + libscal). Exit 0 = all three programs passed their checks.
 #
 # Usage:
 #   ./run_device.sh [module_id]

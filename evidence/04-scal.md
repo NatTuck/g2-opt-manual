@@ -9,9 +9,10 @@ cites. Every number in the main chapter has a pointer here.
 it surveys. Most of it is a **source read** or a **header decode** — a read out of a named file.
 A first set of on-device probes has since been run on a real Gaudi 2 (2026-12-24, Synapse 1.24.2,
 `habanalabs-graph 1.24.2-481`, driver `1.24.2-52a555d`,
-module 6): the device probe, the minimal ring submission, and a direct-SCAL TPC launch — which
-**answered three of the survey's 23 experiments** (#5 anchor, #10 the 2 KiB SRAM reservation, #20
-the SOB credit). The remaining experiments are still **not run** and are recorded in
+module 6): the device probe, the minimal ring submission, a direct-SCAL TPC launch, and a PDMA
+round trip — which **answered four of the survey's 25 experiments** (#5 anchor, #10 the 2 KiB
+SRAM reservation, #20 the SOB credit, #24 PDMA). The remaining experiments are still **not run**
+and are recorded in
 {numref}`Evidence %s <ev-scal-unknown>`.
 
 **Provenance policy for this file.** Source reads into the GaudiRun runtime cite
@@ -495,8 +496,9 @@ The packet's shape is printed by `examples/04-scal/02_packets_layout.cpp` (16 by
 (ev-scal-unknown)=
 ## The UNKNOWN register — the survey's unrun experiments
 
-The direct-SCAL survey (`notes/gaudirun-scout-report.md` §3) proposes **23 experiments**. None
-has been run; every row is **UNKNOWN**, with what would settle it. The rows that bear on other
+The direct-SCAL survey (`notes/gaudirun-scout-report.md` §3) proposes 23 experiments; two more
+(#24 PDMA, #25 EDMA) were added once the layer was probed. Four rows are **ANSWERED**, the rest
+are **UNKNOWN**, with what would settle each. The rows that bear on other
 chapters are also listed there.
 
 | # | question | status | what would settle it |

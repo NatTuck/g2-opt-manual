@@ -23,6 +23,15 @@
 
 using namespace gaudi2;
 
+static int g_fail = 0;
+
+// The printed values are the chapter's numbers; the assertions make a header
+// change fail the build-and-run instead of silently changing the printout.
+static void check(bool cond, const char* what) {
+    if (cond) std::printf("  OK   %s\n", what);
+    else { std::printf("  DRIFT %s\n", what); g_fail = 1; }
+}
+
 int main() {
     std::printf("== sizes ==\n");
     std::printf("Gaudi2TpcDesc                          = %zu\n", sizeof(Gaudi2TpcDesc));
@@ -74,5 +83,19 @@ int main() {
     c4.lcache_invalidate = 1;
     c4.tcache_invalidate = 1;
     std::printf("all four invalidates (the GC's InvalidateTPCCaches) = %#x\n", c4._raw);
-    return 0;
+
+    std::printf("\n== checks (chapter 4 numbers) ==\n");
+    check(sizeof(Gaudi2TpcDesc) == 1500, "sizeof(Gaudi2TpcDesc) == 1500");
+    check(sizeof(block_tpc_tensor) == 80, "sizeof(block_tpc_tensor) == 80");
+    check(sizeof(block_sync_object) == 8, "sizeof(block_sync_object) == 8");
+    check(sizeof(block_tpc_non_tensor_descriptor) == 212,
+          "sizeof(block_tpc_non_tensor_descriptor) == 212");
+    check(offsetof(block_tpc_non_tensor_descriptor, kernel_config) == 48,
+          "kernel_config offset == 48");
+    check(offsetof(block_tpc, tpc_cmd) == 3476, "tpc_cmd offset == 3476");
+    check(offsetof(block_tpc, tpc_execute) == 3480, "tpc_execute offset == 3480");
+    check(c._raw == 0xau, "dcache|tcache invalidate == 0xa");
+    check(c4._raw == 0xfu, "all four invalidates == 0xf");
+    std::printf("\n%s\n", g_fail ? "DRIFT -- see the DRIFT lines above" : "PASS -- layout matches chapter 4");
+    return g_fail;
 }

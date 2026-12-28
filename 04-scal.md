@@ -6,7 +6,7 @@ graph compiler.
 
 **Evidence:** {doc}`evidence/04-scal` carries the source reads, provenance tables, and the
 UNKNOWN register this chapter cites. Runnable examples are in
-[`examples/04-scal/`](examples/04-scal/README.md) (four CPU-only programs plus two on-device
+[`examples/04-scal/`](examples/04-scal/README.md) (four CPU-only programs plus three on-device
 probes) and [`examples/02-tpc/`](examples/02-tpc/README.md) (`lane_probe.c` CPU-only, and
 `lane_device.cpp` an on-device direct-SCAL TPC launch). `tools/run_examples.sh` runs a selection
 of them and checks the results.
@@ -20,10 +20,11 @@ graph compiler on the hot path.
 
 > **Scope.** Most of what follows is the *interface*, documented from source reads and header
 > decodes. A few probes have been run on a real Gaudi 2 — the device probe, a minimal ring
-> submission, and a direct-SCAL TPC launch — and they answered three of the survey's experiments
-> (the anchor, the 2 KiB SRAM reservation, the SOB credit); the rest of the 23 proposed
-> experiments (what `kernel_config` costs, whether TPC partitions overlap, what the tick profiler
-> costs) are still unrun and recorded in {numref}`Evidence %s <ev-scal-unknown>`. Do not read an
+> submission, a direct-SCAL TPC launch, and a PDMA round trip — and they answered four of the
+> survey's experiments (the anchor, the 2 KiB SRAM reservation, the SOB credit, PDMA); the rest
+> of the 25 proposed experiments (what `kernel_config` costs, whether TPC partitions overlap,
+> what the tick profiler costs, what a direct EDMA copy needs) are still unrun and recorded in
+> {numref}`Evidence %s <ev-scal-unknown>`. Do not read an
 > interface fact as a measured performance claim.
 
 ---
@@ -226,7 +227,7 @@ one, an overflow, and a race) on CPU. **Source reads and the pool geometry:**
 (sec-scal-pdma-and-hcl-chaining)=
 ## PDMA and HCL chaining
 
-Two more SCAL-level routes a direct plan uses:
+Three more SCAL-level routes a direct plan uses:
 
 - **PDMA** — the host↔device DMA engine, with scatter/gather and device-VA scatter. It is how
   patch buffers and ELF bytes reach HBM without going through Synapse's `synMemCopyAsync`.
@@ -297,10 +298,11 @@ below 1 % — a claim that has **not** been independently measured here
 
 This is an **interface** chapter. Most numbers above are a source read or a header decode, not a
 measurement on our hardware. A first set of on-device probes (the device probe, the ring
-submission, the direct-TPC lane-id launch) have since answered three of the direct-SCAL survey's
-23 proposed experiments — the anchor's necessity, the 2 KiB SRAM reservation, and the SOB credit.
-The rest — the cost of `kernel_config`, whether disjoint TPC partitions overlap, the tick
-profiler's overhead, the sync-manager ceiling — are **not run**. The full register, with what
+submission, the direct-TPC lane-id launch, a PDMA round trip) have since answered four of the
+direct-SCAL survey's 25 proposed experiments — the anchor's necessity, the 2 KiB SRAM
+reservation, the SOB credit, and the PDMA round trip. The rest — the cost of `kernel_config`,
+whether disjoint TPC partitions overlap, the tick profiler's overhead, the sync-manager ceiling,
+what a direct EDMA dispatch needs — are **not run**. The full register, with what
 would settle each, is {numref}`Evidence %s <ev-scal-unknown>`.
 
 **Source reads, the config diff, and the UNKNOWN register:** {doc}`evidence/04-scal`.

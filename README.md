@@ -116,7 +116,7 @@ narratives and the UNKNOWN / dead-end registers it cites:
 |---|---|
 | {doc}`00-tldr` | **read this first** — terms, the five facts, the measurement rule, and the rulebook for overlap, bandwidth, TPC kernels, quantization, porting, profiling, iteration, and SRAM |
 
-Example code lives in [`examples/`](examples/01-hardware/README.md), organized by chapter — **57
+Example code lives in [`examples/`](examples/01-hardware/README.md), organized by chapter — **56
 files** (plus the vendored headers under `examples/04-scal/headers/`), and a selection of them is
 run and checked by one command:
 
@@ -158,9 +158,9 @@ The outline in `AGENTS.md` is broader than what is written. Known gaps, so they 
 mistaken for omissions:
 
 - **SCAL is an interface chapter, not a measurement chapter.** {doc}`04-scal` documents the
-  layer below Synapse from source reads and header decodes; the direct-SCAL survey's 23
-  experiments (what `kernel_config` costs, whether disjoint TPC partitions overlap, the anchor's
-  necessity) are **not run** — the register is in {doc}`evidence/04-scal`.
+  layer below Synapse from source reads and header decodes; the direct-SCAL survey's 25
+  experiments are mostly **not run** (four are answered: the anchor, the 2 KiB SRAM reservation,
+  the SOB credit, and a PDMA round trip) — the register is in {doc}`evidence/04-scal`.
 - **No prefill code example.** {doc}`10-porting` gives the prefill *structure* (co-schedule MME
   with TPC, budget DMA for MME staging) but the evidence base is decode-heavy, so there is no
   worked prefill arm.

@@ -19,7 +19,7 @@
 #
 #   On-device (run unless --no-device; need SynapseAI + libscal + one free AIP):
 #     examples/01-hardware/synapse_cpp_minimal.cpp       GEMM graph, bit-exact check
-#     examples/04-scal/run_device.sh                     05 device probe + 06 ring submit
+#     examples/04-scal/run_device.sh                     05 device probe + 06 ring submit + 07 PDMA copy
 #     examples/02-tpc/run_lane_device.sh                 direct-SCAL TPC lane-id kernel
 #
 # Every program exits non-zero when its own check fails, so a non-zero exit from this

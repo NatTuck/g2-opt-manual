@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <regex>
 #include <span>
 #include <sstream>
 #include <string>
@@ -271,7 +273,32 @@ SyncStageDesc stage(uint32_t idx, bool mme, uint32_t mask, int wait_sob, uint32_
     return s;
 }
 
-void report(const char* name, const SyncAuditReport& r) {
+static int g_fail = 0;
+
+static void check(bool cond, const char* what) {
+    if (cond) std::printf("  OK   %s\n", what);
+    else { std::printf("  DRIFT %s\n", what); g_fail = 1; }
+}
+
+// Pull one named pool's "size" out of the SCAL config. The config has // comments,
+// so strip them first; the regex then matches "name": "<pool>" ... "size": N.
+static long config_pool_size(const std::string& raw, const std::string& pool) {
+    std::string t;
+    t.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '/' && i + 1 < raw.size() && raw[i + 1] == '/') {
+            while (i < raw.size() && raw[i] != '\n') ++i;
+        } else {
+            t.push_back(raw[i]);
+        }
+    }
+    std::regex re("\"name\"\\s*:\\s*\"" + pool + "\"[^{}]*?\"size\"\\s*:\\s*([0-9]+)");
+    std::smatch m;
+    if (std::regex_search(t, m, re)) return std::stol(m[1]);
+    return -1;
+}
+
+static void report(const char* name, const SyncAuditReport& r) {
     std::printf("[%s] %s\n", name, r.ok ? "ok" : "FAIL");
     for (const auto& e : r.errors) std::printf("   error: %s\n", e.c_str());
     for (const auto& w : r.warnings) std::printf("   warning: %s\n", w.c_str());
@@ -279,26 +306,70 @@ void report(const char* name, const SyncAuditReport& r) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const char* path = argc > 1 ? argv[1] : "headers/scal-g2m.json";
+
+    // --- The pool budget comes from the SCAL config, not from a literal. ---
+    std::printf("== pool budget, derived from %s ==\n", path);
+    std::ifstream f(path);
+    if (!f) {
+        std::fprintf(stderr, "cannot open %s (pass the scal-g2m.json path as argv[1])\n", path);
+        return 1;
+    }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string text = ss.str();
+
+    const long sos = config_pool_size(text, "mme_attention_sos");
+    const long mons = config_pool_size(text, "mme_attention_monitors");
+    std::printf("  mme_attention_sos      = %ld\n", sos);
+    std::printf("  mme_attention_monitors = %ld\n", mons);
+    // 2 SOBs reserved (gather + chain); 11 chain monitors reserved.
+    const uint32_t sob_cap = uint32_t(sos - 2);
+    const uint32_t tpc_mon_end = uint32_t(mons - 11);
+    std::printf("  -> SOB cap = %ld - 2 = %u\n", sos, sob_cap);
+    std::printf("  -> TPC monitor end = %ld - 11 = %u\n", mons, tpc_mon_end);
+    std::printf("  (112 is the MME monitor split the direct path picks, not a config value)\n");
+
+    std::printf("\n== checks (chapter 4 budget) ==\n");
+    check(sos == 256, "mme_attention_sos == 256 in the config");
+    check(mons == 1424, "mme_attention_monitors == 1424 in the config");
+    check(sob_cap == 254, "usable SOB pool == 254 (256 - 2)");
+    check(tpc_mon_end == 1413, "TPC monitor end == 1413 (1424 - 11)");
+
+    // --- The three demo plans, with the outcome each one is supposed to have. ---
+    std::printf("\n== auditor demos ==\n");
+    auto limits = [&]() {
+        SyncPoolLimits lim;
+        lim.sob_pool_cap = sob_cap;
+        lim.max_sob_per_plan = sob_cap;
+        lim.tpc_mon_end = tpc_mon_end;
+        return lim;
+    };
+
     // Demo 1: a two-stage plan -- TPC stage 0 signals SOB 0 with 2 credits;
     // MME stage 1 waits on SOB 0 for 2 credits and signals the host SOB.
     {
         std::vector<SyncStageDesc> st;
         st.push_back(stage(0, false, 24, -1, 0, 3, 0, 2));
         st.push_back(stage(1, true, 1, 0, 2, 3, -1, 0));
-        SyncPoolLimits lim;
+        SyncPoolLimits lim = limits();
         lim.max_sob_used = 1;
         lim.host_credits = 1;
-        report("good plan", audit_sync_stages(st, lim));
+        auto r = audit_sync_stages(st, lim);
+        report("good plan", r);
+        check(r.ok, "the good plan audits clean");
     }
     // Demo 2: the SOB pool overflows (255 SOBs requested, cap 254).
     {
         std::vector<SyncStageDesc> st;
         st.push_back(stage(0, false, 24, -1, 0, 3, 0, 1));
-        SyncPoolLimits lim;
+        SyncPoolLimits lim = limits();
         lim.max_sob_used = 255;
         lim.host_credits = 1;
-        report("SOB pool overflow", audit_sync_stages(st, lim));
+        auto r = audit_sync_stages(st, lim);
+        report("SOB pool overflow", r);
+        check(!r.ok, "the overflowing plan is rejected");
     }
     // Demo 3: same-fence credit-stealing race -- stage 0 (MME) waits on SOB 0
     // and stage 1 (MME, same engine queue, same fence_id=3) waits on SOB 1, with
@@ -309,10 +380,15 @@ int main() {
         st.push_back(stage(1, false, 1, -1, 0, 3, 1, 1));    // TPC (1 core) -> SOB 1
         st.push_back(stage(2, true, 1, 0, 1, 3, -1, 0));     // MME waits SOB 0
         st.push_back(stage(3, true, 1, 1, 1, 3, -1, 0));     // MME waits SOB 1 (same fence)
-        SyncPoolLimits lim;
+        SyncPoolLimits lim = limits();
         lim.max_sob_used = 2;
         lim.host_credits = 1;
-        report("credit-stealing race", audit_sync_stages(st, lim));
+        auto r = audit_sync_stages(st, lim);
+        report("credit-stealing race", r);
+        check(!r.ok, "the same-fence race is rejected");
     }
-    return 0;
+
+    std::printf("\n%s\n", g_fail ? "DRIFT -- see the DRIFT lines above"
+                                 : "PASS -- the auditor and the budget match chapter 4");
+    return g_fail;
 }
