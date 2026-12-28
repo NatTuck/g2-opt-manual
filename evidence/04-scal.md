@@ -161,6 +161,17 @@ prints all of this):
 | `kernel_config` reset value | `0x1040482` → `small_vlm=0 aso_evict_l0=1 num_valid_srfs=32 rd=4 wr=4 irf_32bit_compatibility=1` |
 | `tpc_cmd` for `dcache_invalidate|tcache_invalidate` | `0xa` |
 | `tpc_cmd` for all four invalidates | `0xf` |
+| `sizeof(block_mme_ctrl_lo)` | 4096 |
+| MME descriptor span (`arch_base_addr` offset 8 .. end of `arch_non_tensor_end` at 640+96) | **728 B = 182 words** |
+| `sizeof(block_axuser)` / `sizeof(block_dma_core_ctx)` | 80 / 144 |
+| `block_dma_core.ctx` offset (MMIO) | `0x860` (`0xB860`) |
+| `block_dma_core.ctx.commit` offset (MMIO) | `0x8EC` (`0xB8EC`) |
+| `block_dma_core.ctx.dst_tsize_0` offset (MMIO) | `0x8E8` (`0xB8E8`) |
+| `block_dma_core.ctx.wr_comp_wdata` offset | `0x8C4` |
+| `block_dma_core.ctx.src_base_lo` / `dst_base_lo` offset | `0x8D8` / `0x8E0` |
+
+All of the above are **asserted** by `examples/04-scal/01_descriptor_layout.cpp` (a header
+change fails the run).
 
 **`kernel_config` at MMIO `0x538`.** The register table in the vendored
 `tpc_regs.h:1457` has `{ 0x538, 0x1040482, 1 }, // kernel_config`. The bit fields are in the
@@ -463,12 +474,17 @@ the UNKNOWN register.
 **MEASURED (2026-12-24, Synapse 1.24.2 — `habanalabs-graph 1.24.2-481`, driver `1.24.2-52a555d` —
 module 6): the anchor IS required.** `examples/02-tpc/lane_device.cpp`
 is a direct-SCAL TPC dispatch (no graph compile). **With** the anchor graph it works: the fence
-fires and the kernel's output reads back correct. **Without** it (`noanchor`) the direct dispatch
+fires and the kernel's output reads back correct. **Without** it the direct dispatch
 **does not signal the fence** (`scal_host_fence_counter_wait` times out, rc −2) and the device
 reports a **critical error that requires a restart** ("Synapse detected a device critical error
 that requires a restart"); the output readback then fails and the process aborts. The survey's #5
 ("skip the anchor and see what fails") is **answered**: what fails is the direct TPC dispatch's
 completion signal, and the device errors out.
+
+**In-tree repro:** `examples/02-tpc/run_lane_device.sh <module> --no-anchor` (the negative
+control — expected to fail with the DRIFT lines above and a device critical error). The anchor
+is required for the **MME** path too: `examples/04-scal/08_mme_gemm.cpp` runs the same anchor
+graph first, and without it its fence never fires either ({numref}`Evidence %s <ev-scal-mme>`).
 
 **Source read** — `NatTuck/GaudiRun` @ `29d84a0`, `src/graph.cpp:356-378` (`run_direct_anchor`):
 it compiles and runs one tiny Synapse graph with a `gemm` node and a TPC node (`add_fwd_bf16`),
@@ -476,9 +492,6 @@ with the comment "so both MME and TPC engines initialize their ARC static recipe
 Direct execution". It is called from every application before direct execution
 (`apps/g2m_server.cpp:89`, `apps/g2m_dsv41_test.cpp:137`, `apps/g2m_direct_tool.cpp:670,1213`,
 `apps/g2m_comm_bench.cpp:90`).
-
-**Not established:** whether it is strictly required, and what fails without it — the survey
-proposes skipping the anchor and seeing what fails. **NOT RUN.**
 
 ---
 
@@ -544,9 +557,10 @@ layout is the hardware's, not hand-counted offsets.
 | `arch_non_tensor_end.rate_limiter` | `0x04040404` |
 | `cmd` (`0xB004`) | `0x3ff` |
 
-**The descriptor words are byte-identical to GaudiRun's template.** A CPU-only build of the
-struct-based descriptor against `make_attn_pv_4w1h_single`'s word array differed in 0 of 182
-words. **Source read** — `NatTuck/GaudiRun` @ `29d84a0`, `src/direct_mme.cpp:331-414`.
+**The descriptor layout is the hardware's.** The fields above are the same ones
+`MmeTemplate::make_attn_pv_4w1h_single` sets; **source read** — `NatTuck/GaudiRun` @ `29d84a0`,
+`src/direct_mme.cpp:331-414`. `08_mme_gemm.cpp` sets them through the vendored register structs
+(field names), not hand-counted offsets, so the layout comes from `block_mme_ctrl_lo` itself.
 
 **A `PACKET_MSG_LONG` with `op=1` writes a 50 MHz timestamp, and it reads back.** The same
 program puts one timestamp packet before the descriptor and one after (each `op=1`,
