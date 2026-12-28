@@ -39,7 +39,7 @@ checkable (`cd headers && sha256sum -c SHA256SUMS`).
 | `headers/hl-thunk/gaudi2_packets.h` | `HabanaAI/hl-thunk-open` → `include/specs/gaudi2/gaudi2_packets.h` | MIT |
 | `headers/hl-thunk/dcore0_sync_mngr_objs_masks.h` | `HabanaAI/hl-thunk-open` → `include/specs/gaudi2/asic_reg/` | MIT |
 | `headers/synapseai-core/gaudi2/gaudi2_tpc_descriptor.h` | `HabanaAI/SynapseAI_Core` → `external_includes/gaudi2/` | MIT (`COPYING.MIT` alongside) |
-| `headers/synapseai-core/gaudi2/asic_reg_structs/{axuser,gaudi2_types,special_regs,sync_object,tpc_regs,tpc_tensor_regs,tpc_non_tensor_descriptor_regs}.h` | `HabanaAI/SynapseAI_Core` → `external_includes/gaudi2/asic_reg_structs/` | MIT |
+| `headers/synapseai-core/gaudi2/asic_reg_structs/{axuser_regs,gaudi2_types,special_regs_regs,sync_object_regs,tpc_regs,tpc_tensor_regs,tpc_non_tensor_descriptor_regs}.h` | `HabanaAI/SynapseAI_Core` → `external_includes/gaudi2/asic_reg_structs/` | MIT |
 | `headers/synapseai-core/gaudi2/asic_reg_structs/{mme_*,dma_core*,qman_cgm}_regs.h` | `heyuanliu-intel/Intel_Gaudi3_Software` @ `6de1f66` → `specs/gaudi2/asic_reg_structs/` (the public mirror of the Gaudi 2 `specs/` tree) | MIT (`COPYING.MIT`) |
 | `headers/scal-g2m.json` | `NatTuck/GaudiRun` @ `29d84a0` → `tools/scal-g2m.json` | Apache-2.0 |
 
