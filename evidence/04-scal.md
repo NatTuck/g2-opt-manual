@@ -136,7 +136,9 @@ the ring's limits with three fresh-ring submissions (each `set_commands_buffer` 
   `ring − 512` budget is usable;
 - a submission of `ring − 256` bytes (`pi = 65280`) also advances it — the 512 is a software
   margin, not a hardware limit;
-- `pi = 2 * ring` (`131072`) is masked by the stream to `0` and **does not fire**.
+- `pi = 2 * ring` (`131072`) **does not fire** — consistent with the stream masking `pi` to the
+  ring (a scratch probe also showed `pi = ring + 256` firing the 256-byte block at offset 0,
+  while `pi = 2 * ring` did not).
 
 `scal_stream_submit` returns 0 for all three; the distinction is whether the hardware counter
 advances. (The exact `pi = ring` case is not asserted: in isolation it does not fire, in a
@@ -625,7 +627,7 @@ chapters are also listed there.
 | 16 | Does `enable_isr: false` reduce host wake latency? | **UNKNOWN** | measure with `enable_isr` true vs false |
 | 17 | What does HCL LongSO chaining save in host round-trip? | **UNKNOWN** | measure |
 | 18 | What does a `DirectDynMmeSet` device-chain stage save in code_pool? | **UNKNOWN** | measure |
-| 19 | What is the max plan size that fits the 64 KiB ring? | **PARTIALLY ANSWERED** (MEASURED 2026-12-28): a submission of `ring − 512` and of `ring − 256` bytes both advance the fence counter; `pi = 2 * ring` is masked to 0 and does not fire. So the direct path's `ring − 512` budget is a software margin and the hardware limit is the ring itself ({numref}`Evidence %s <ev-scal-ring>`). The max *plan* size (descriptors + configs, not raw fill) is still unmeasured | measure a real plan's size against the ring |
+| 19 | What is the max plan size that fits the 64 KiB ring? | **PARTIALLY ANSWERED** (MEASURED 2026-12-28): a submission of `ring − 512` and of `ring − 256` bytes both advance the fence counter; `pi = 2 * ring` does not fire. So the direct path's `ring − 512` budget is a software margin and the hardware limit is the ring itself ({numref}`Evidence %s <ev-scal-ring>`). The max *plan* size (descriptors + configs, not raw fill) is still unmeasured | measure a real plan's size against the ring |
 | 20 | Does the `0x80000001` SOB write add 1 credit as read? | **ANSWERED — YES** (MEASURED 2026-12-24): a hand-built ring with `LBW_WRITE 0x80000001` to the host fence SOB advances the host fence counter 0 → 1 ({numref}`Evidence %s <ev-scal-ring>`) | done |
 | 21 | Does a >2 GiB tensor work with IRF44? | **UNKNOWN** | see #2 |
 | 22 | What does `num_valid_srfs = 32` cost vs fewer? | **UNKNOWN** | measure |

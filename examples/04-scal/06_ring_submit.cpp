@@ -207,7 +207,8 @@ int main(int argc, char** argv) {
         auto wait_ctr = [&](uint64_t target, uint64_t timeout_us) -> bool {
             const auto deadline = std::chrono::steady_clock::now() +
                                   std::chrono::microseconds(timeout_us);
-            while (finfo.ctr && *finfo.ctr < target) {
+            if (!finfo.ctr) return false;
+            while (*finfo.ctr < target) {
                 if (std::chrono::steady_clock::now() >= deadline) return false;
             }
             return true;
@@ -229,15 +230,27 @@ int main(int argc, char** argv) {
             const unsigned pi_after_set =
                 scal_stream_get_info(stream, &sinfo2) == SCAL_SUCCESS ? sinfo2.current_pi : 0u;
             char* b = static_cast<char*>(m.host_address);
-            for (uint32_t p = 0; p + 8 <= block; p += 8) {
+            // A `sched_arc_cmd_nop_t` is 4 bytes: `opcode:5 | padding_count:27`, where
+            // `padding_count` is the number of extra dwords the NOP skips. A zero word
+            // is NOT a NOP — opcode 0 is FENCE_WAIT — so every 4-byte slot must be
+            // written. Fill the block up to the final aligned slot with 4-byte NOPs,
+            // then the LBW (12 B) and a NOP that pads the rest of the slot.
+            const uint32_t lbw_off = block - cmd_align;
+            for (uint32_t p = 0; p + 4 <= lbw_off; p += 4) {
                 auto* n = reinterpret_cast<sched_arc_cmd_nop_t*>(b + p);
                 n->opcode = SCHED_COMPUTE_ARC_CMD_NOP;
                 n->padding_count = 0;
             }
-            auto* w = reinterpret_cast<sched_arc_cmd_lbw_write_t*>(b + block - cmd_align);
+            auto* w = reinterpret_cast<sched_arc_cmd_lbw_write_t*>(b + lbw_off);
             w->opcode = SCHED_COMPUTE_ARC_CMD_LBW_WRITE;
             w->dst_addr = (uint32_t)sob_addr;
             w->src_data = 0x80000001u;
+            {
+                const uint32_t used = uint32_t(sizeof(sched_arc_cmd_lbw_write_t));
+                auto* pad = reinterpret_cast<sched_arc_cmd_nop_t*>(b + lbw_off + used);
+                pad->opcode = SCHED_COMPUTE_ARC_CMD_NOP;
+                pad->padding_count = (cmd_align - used) / 4 - 1;
+            }
             __sync_synchronize();
             const uint64_t before = finfo.ctr ? *finfo.ctr : 0ull;
             int r = scal_stream_submit(stream, pi, sub_align);

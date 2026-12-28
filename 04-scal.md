@@ -113,8 +113,8 @@ The on-device demo [`06_ring_submit.cpp`](examples/04-scal/06_ring_submit.cpp) b
 ring (a `NOP` and an `LBW_WRITE` of `0x80000001` to the host fence SOB), submits it, and waits for
 the host fence counter to advance from 0 to 1 — a complete direct-SCAL round trip with no graph.
 It also probes the boundary: submissions of `ring − 512` and of `ring − 256` bytes both advance
-the fence counter, and `pi = 2 * ring` is masked to 0 and does not fire — the `ring − 512` budget
-is a software margin, and the hardware limit is the ring itself
+the fence counter, and `pi = 2 * ring` does not fire (consistent with `pi` being masked to the
+ring) — the `ring − 512` budget is a software margin, and the hardware limit is the ring itself
 ({numref}`Evidence %s <ev-scal-ring>`).
 
 ---
